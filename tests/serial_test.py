@@ -1,7 +1,7 @@
 import serial
 import time
 
-s = serial.Serial('/dev/ttyACM0', 115200)
+s = serial.Serial('/dev/serial0', 115200)
 
 print("wating for data...\n")
 

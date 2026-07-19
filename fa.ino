@@ -179,8 +179,8 @@ double readings[10]; // adjust size
 int nRead = 0;
 
 void pollSerialLine() {  
-  while (Serial.available() > 0) {    
-    char c = (char)Serial.read();
+  while (Serial2.available() > 0) {    
+    char c = (char)Serial2.read();
     if (c == '\n') {      
       buf[idx] = '\0';      
       strncpy(line, buf, MAX_LEN);      
@@ -206,12 +206,13 @@ const float CONTROL_DT = 0.020f;
 
 bool toggleState = false;
 uint16_t toggleCounter = 0;
-uint16_t telemetryCounter = 0;
+uint16_t serialCounter = 0;
 // how many cycles for each toggle
 const uint16_t TOGGLE_CYCLES = (10000 / TICK_PERIOD_MS); 
-const uint16_t TELEMETRY_CYCLES = 16; 
+const uint16_t SERIAL_CYCLES = 16; 
 
 void handleVoltSensor() {
+    //Serial2.println("PING");
     pollSerialLine();
     if (gotLine) {    
       gotLine = false;
@@ -222,13 +223,12 @@ void handleVoltSensor() {
         readings[nRead++] = x;
       }
       volts = x;
-      //Serial.print("r");
-      //Serial.println(line);
+      //Serial2.print("r");
+      //Serial2.println(line);
     }  
 }
 
 void runControlCycle() {
-
     //voltSensor
     handleVoltSensor();
 
@@ -241,7 +241,7 @@ void runControlCycle() {
     ACC[1] = 50;
 
     if(!calibrating) { toggleCounter++; }
-    telemetryCounter++;
+    serialCounter++;
 
     if (toggleCounter >= TOGGLE_CYCLES) {
         toggleCounter = 0;
@@ -260,8 +260,9 @@ void runControlCycle() {
         }  
     }  
 
-    if (telemetryCounter >= TELEMETRY_CYCLES) {
-        telemetryCounter = 0;
+    if (serialCounter >= SERIAL_CYCLES) {
+        serialCounter = 0;
+
         if(st.FeedBack(SPOOL_ID)!=-1){
             SpoolPos = st.ReadPos(SPOOL_ID);
             // SpoolSpeed = st.ReadSpeed(SPOOL_ID);
@@ -339,13 +340,13 @@ void setup() {
     Serial.begin(115200);
     Serial.println(F(">BOOT<"));
     Serial1.begin(1000000);
-    // Serial2.begin(115200);
+    Serial2.begin(115200);
     st.pSerial = &Serial1;
     while(!Serial1) {}
     Serial.println("Serial 1 active");
-    // while(!Serial2) {}
-    // Serial.println("Serial 2 active");
-    // Serial2.println("PING");
+    while(!Serial2) {}
+    Serial.println("Serial 2 active");
+    Serial2.println("PING");
     pinMode(LED_BUILTIN, OUTPUT);
     
     // Create task
