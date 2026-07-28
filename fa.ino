@@ -2,8 +2,9 @@
 // ******  FILABOT AUTOMATION  ****** //
 // ********************************** //
 //                     waverider 2026 //
+// - arduino side -                   //
 
-// This system is designed to automate a FilaBot full recycling setup
+// This system is designed to automate a Filabot full recycling setup
 // to run semi-automously; providing a more efficient and accurate process.  
 
 #include <SCServo.h>
@@ -115,7 +116,7 @@ MENU_SCREEN(settingsScreen, settingsItems,
             ITEM_BASIC("diameter"),
             ITEM_BACK());
 MENU_SCREEN(debugScreen, debugItems,
-            ITEM_BASIC("diamSensor"),
+            ITEM_COMMAND("diamSensor", diamTest),
             ITEM_COMMAND("servoTest", servoTest),
             ITEM_COMMAND("voltMeter", voltTest),
             ITEM_BACK());
@@ -164,9 +165,10 @@ int spoolLeast;
 int extMost;
 int extLeast;
 
-// voltSensor receivingo
+// voltSensor + diameter sensor receiving
 
 double volts;
+double mm;
 
 const byte MAX_LEN = 32;
 char buf[MAX_LEN];
@@ -179,11 +181,13 @@ double readings[10]; // adjust size
 int nRead = 0;
 
 void pollSerialLine() {  
-  while (Serial2.available() > 0) {    
+  while (Serial2.available()) {    
     char c = (char)Serial2.read();
+
     if (c == '\n') {      
       buf[idx] = '\0';      
-      strncpy(line, buf, MAX_LEN);      
+      //strncpy(line, buf, MAX_LEN);      
+      parseLine(buf);
       gotLine = true;     
       idx = 0;      
       return; // handle one line per call    
@@ -192,6 +196,15 @@ void pollSerialLine() {
         buf[idx++] = c;     
       else idx = 0; // overflow -> reset    
     }  
+  }
+}
+
+void parseLine(char* line) {
+  char* commaPos = strchr(line, ',');
+  if (commaPos != nullptr) {
+    *commaPos = '\0';
+    volts = atof(line);
+    mm = atof(commaPos + 1);
   }
 }
 
@@ -211,26 +224,32 @@ uint16_t serialCounter = 0;
 const uint16_t TOGGLE_CYCLES = (10000 / TICK_PERIOD_MS); 
 const uint16_t SERIAL_CYCLES = 16; 
 
-void handleVoltSensor() {
+char dBuf[10];
+char vBuf[10];
+
+void handleRPI() {
     //Serial2.println("PING");
     pollSerialLine();
     if (gotLine) {    
       gotLine = false;
       // convert line -> double   
-      double x = strtod(line, nullptr);
+      //double x = strtod(line, nullptr);
       // store or use immediately    
-      if (nRead < (int)(sizeof(readings)/sizeof(readings[0]))) {      
-        readings[nRead++] = x;
-      }
-      volts = x;
-      //Serial2.print("r");
-      //Serial2.println(line);
+      //if (nRead < (int)(sizeof(readings)/sizeof(readings[0]))) {      
+      //  readings[nRead++] = x;
+      //}
+      //volts = x;
+      dtostrf(volts, 0, 2, vBuf);
+      dtostrf(mm, 0 , 3, dBuf);
+      Serial2.print("r");
+      Serial2.print(vBuf);
+      Serial2.print(",");
+      Serial2.println(dBuf);
     }  
 }
 
 void runControlCycle() {
-    //voltSensor
-    handleVoltSensor();
+    handleRPI();
 
     //Serial.print("r");
     //Serial.println(volts);
@@ -661,6 +680,7 @@ void automateStart() {
     menu.setScreen(automatingScreen);
 }
 
+// test voltage sensor
 void voltTest() {
   menu.hide();
   clearScreen();
@@ -671,7 +691,26 @@ void voltTest() {
   char charBuf[12];
   while(digitalRead(8) != 0) {
     renderer.moveCursor(0,1);
-    renderer.drawItem(line,0,2);
+    renderer.drawItem(vBuf,0,2);
+    nativeDelay(100);
+  }
+  automate = false;  
+  calibrating = false; 
+  menu.show();
+}
+
+// test diameter sensor
+void diamTest() {
+  menu.hide();
+  clearScreen();
+  renderer.drawItem("diameter:",0,0);
+  calibrating = true;  
+  automate = true;
+  vTaskResume(controlTaskHandle);
+  char charBuf[12];
+  while(digitalRead(8) != 0) {
+    renderer.moveCursor(0,1);
+    renderer.drawItem(dBuf,0,2);
     nativeDelay(100);
   }
   automate = false;  
