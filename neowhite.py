@@ -3,7 +3,7 @@ import board
 import neopixel
 
 pixel_pin = board.D10
-num_pixels = 12
+num_pixels = 24
 
 ORDER = neopixel.GRBW
 
@@ -32,6 +32,6 @@ def wheel(pos):
         b = int(255 - pos * 3)
     return (r, g, b) if ORDER in {neopixel.RGB, neopixel.GRB} else (r, g, b, 0)
 
-pixels.fill((0,0,0,80))
+pixels.fill((0,0,0,42))
 pixels.show()
 
