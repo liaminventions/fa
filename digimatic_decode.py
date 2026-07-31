@@ -9,6 +9,8 @@ Frame layout (52 bits = 13 nibbles), each nibble transmitted LSB-first:
   d6-d11  : 6 measurement digits, MSD -> LSD
   d12     : decimal point position (2,3,4,5 -> digits after the point)
   d13     : unit (0 = mm, 1 = inch)
+
+  <GENERATED>
 """
 
 import re
@@ -72,7 +74,7 @@ if __name__ == "__main__":
     #    print("decode error:", e)
 
     #---- Option B: read live from the serial port ----
-    ser = serial.Serial('/dev/ttyACM0', 115200, timeout=1)  # match your actual settings
+    ser = serial.Serial('/dev/ttyACM0', 115200, timeout=1) 
     while True:
         line = ser.readline().decode('ascii', errors='ignore').strip()
         if not line:
