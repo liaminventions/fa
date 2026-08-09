@@ -40,9 +40,9 @@ else:
 
 while True:
     # echo data *from* arduino
-    if s.in_waiting > 0:  # Check if there are bytes waiting to be read        
-        msg = s.read(s.in_waiting).decode('ascii')  # Read all available bytes        
-        print(msg)
+    #if s.in_waiting > 0:  # Check if there are bytes waiting to be read        
+    #    msg = s.read(s.in_waiting).decode('ascii')  # Read all available bytes        
+    #    print(msg)
 
     # example voltage data
     if(voltage<100.0):
