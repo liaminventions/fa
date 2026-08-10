@@ -59,13 +59,15 @@ while True:
     # only if not test mode
     if not test:
         if sd.in_waiting > 0:
-            line = sd.readline().decode('ascii', errors='ignore').strip()
+            # Drain the buffer to get the most recent frame
+            while sd.in_waiting > 0:
+                line = sd.readline().decode('ascii', errors='ignore').strip()
             if line:
                 try:
                     result = decode_frame(line)
                     diameter = result["value"]
-                except ValueError as e: 
-                    print("decode skip:", e);
+                except ValueError as e:
+                    print("decode skip:", e)
     else:
         if(diameter>0.0):
             diameter -= 1.0
