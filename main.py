@@ -7,15 +7,17 @@
 # This system is designed to automate a Filabot full recycling setup
 ## to run semi-automously; providing a more efficient and accurate process.  
 
-## this part of the code is a script running on a raspberry pi that
-## * uses opencv (upcoming) to read voltage from the EX6's analog voltmeter
-## * reads data from the Filameasure diameter sensor over USB
-## * relays all of this data to the Arduino over a serial port
+## this part of the code is set of scripts running on a raspberry pi that
+## * use opencv to read voltage from the EX6's analog voltmeter
+## * read data from the Filameasure diameter sensor over USB
+## * and relay all of this data to the Arduino over a serial port
 
 import sys
 import serial
 import time
+import cv2
 from digimatic_decode import decode_frame
+from process_image import process
 
 s = serial.Serial('/dev/serial0', 115200)
 sd = None
@@ -28,7 +30,7 @@ diameter = 0.0
 # test mode
 # disables reading from real sensors for testing
 # away from the actual machine
-test = False
+test = True
 
 # if arg, enable test mode
 if(len(sys.argv) > 1):
@@ -44,11 +46,17 @@ while True:
     #    msg = s.read(s.in_waiting).decode('ascii')  # Read all available bytes        
     #    print(msg)
 
-    # example voltage data
-    if(voltage<100.0):
-        voltage+=1.0
-    else:
-        voltage = 0.0
+    # example voltage data (off)
+    #if(voltage<100.0):
+    #    voltage+=1.0
+    #else:
+    #    voltage = 0.0
+
+    #if not test: 
+    #    # do something
+    #else: 
+    img = cv2.imread(IMAGE_PATH)
+    voltage = process(img)
 
     # send voltage alone (off)
 
