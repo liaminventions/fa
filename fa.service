@@ -1,0 +1,11 @@
+
+[Service]
+ExecStart=/usr/bin/libcamerify /usr/bin/python3 /home/waverider/src/fa/main.py 
+WorkingDirectory=/home/waverider/src/fa
+StandardOutput=inherit
+StandardError=inherit
+Restart=always
+User=waverider
+
+[Install]
+WantedBy=multi-user.target

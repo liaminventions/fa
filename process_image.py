@@ -12,8 +12,19 @@ import math
 #              configuration
 # =====================================================================
 
-# image file (for testing with a still)
-IMAGE_PATH = sys.argv[1]  
+# debug mode
+DEBUG = False
+# camera mode
+CAM = False
+
+IMAGE_PATH = None
+CAMERA = None
+if(DEBUG): 
+    # image file (for testing with a still)
+    #IMAGE_PATH = sys.argv[1]  
+    if(CAM):
+        CAMERA = 0
+        CAP_BACKEND = cv2.CAP_V4L2
 
 # top left meter pixel position
 #DIAL_TOP_LEFT = (290, 178)       
@@ -35,8 +46,6 @@ MAX_SAFE_VOLTAGE = 80.0
 # image threshold
 THRESHOLD = 150
 
-# debug mode
-DEBUG = False
 
 # =====================================================================
 
@@ -133,7 +142,6 @@ def process(img):
         
         # Calculate current needle angle
         current_angle = calculate_angle(cx, cy, tx, ty)
-        print(f"Detected Needle Angle: {current_angle:.2f} degrees")
         
         # Calculate Voltage directly based on how far it moved from 0V
         # Angle goes DOWN as voltage goes UP on this dial layout
@@ -142,8 +150,9 @@ def process(img):
         
         # Clamp bounds to handle tiny noise fluctuations at absolute zero
         voltage = max(0.0, voltage)
-       
+
         if(DEBUG):
+            print(f"Detected Needle Angle: {current_angle:.2f} degrees")
             print(f"Calculated Reading: {voltage:.1f} D.C. VOLTS")
             
             # Determine Display Color (Green for Safe, Amber for Warning, Red for Danger)
@@ -180,20 +189,74 @@ def process(img):
             
             #cv2.imshow("Gauge Debug Pipeline", resized_dashboard)
             cv2.imshow("Data", output_canvas)
-            cv2.waitKey(0)
-            cv2.destroyAllWindows()
+            #cv2.waitKey(0)
+            #cv2.destroyAllWindows()
     else:
         print("Error: Could not isolate the needle line. Adjust threshold or mask boundaries.")
     
     return voltage
 
 def main():
-    img = cv2.imread(IMAGE_PATH)
-    if img is None: 
-        print(f"Error: Could not open image file '{IMAGE_PATH}'")
+    if CAM:
+        cap = cv2.VideoCapture(CAMERA, CAP_BACKEND)
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 800)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 600)
+        # Keep the driver's internal buffer small so we read fresh frames,
+        # not a backlog -- matters on a Pi where processing < capture rate.
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
+        if not cap.isOpened():
+            print("could not open camera", args.cam)
+            sys.exit(1)
+
+        #history = deque(maxlen=7)  # rolling median smoothing
+
+        try:
+            while True:
+                ok, frame = cap.read()
+                if not ok:
+                    print("frame grab failed")
+                    continue
+
+                value = process(frame)
+
+                if value is not None:
+                #    history.append(value)
+
+                #smoothed = float(np.median(history)) if history else None
+
+
+                #if smoothed is not None:
+                #    print(f"{smoothed:3.2f} V")
+                    print(f"{value:3.2f} V")
+                    #if link is not None:
+                    #    link.send_value(smoothed)
+                else:
+                    print("no reading")
+
+                #if show:
+                #    #disp = draw_debug(frame, pivot, rmax, angle, smoothed, face_rect)
+                #    disp = draw_debug(frame, pivot, rmax, angle, value, face_rect)
+                #    cv2.imshow("gauge_reader", disp)
+                #    if cv2.waitKey(1) & 0xFF == ord('q'):
+                #        break
+                if cv2.waitKey(1) & 0xFF == ord('q'):
+                    break
+
+        except KeyboardInterrupt:
+            pass
+        finally:
+            cap.release()
+            cv2.destroyAllWindows()
+            #if link is not None:
+            #    link.close()
+    else:
+        img = cv2.imread(IMAGE_PATH)
+        if img is None: 
+            print(f"Error: Could not open image file '{IMAGE_PATH}'")
+            return
+        process(img)
         return
-    process(img)
-    return
 
 if __name__ == "__main__":
     # always debug if running standalone
