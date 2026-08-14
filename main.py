@@ -45,8 +45,8 @@ test = True
 image = False
 
 # adjust mode
-# when on (and in test mode), the diameter will be able to be adjusted manually in the tty
-# instead of dummy data
+# when on (and in test mode), vars will be adjusted manually in the tty 
+# instead of any other method (besides if image is on)
 adjust = True
 
 step = 0.05
@@ -106,7 +106,7 @@ try:
                 # process just one still
                 img = cv2.imread(IMAGE_PATH)
                 voltage = process(img)
-            else:
+	    elif not adjust: 
                 # example voltage data
                 if(voltage<100.0):
                     voltage += 1.0
@@ -132,19 +132,24 @@ try:
                         diameter = result["value"]
                     except ValueError as e:
                         print("decode skip:", e)
-        elif(adjust):
+        elif not adjust:
+            if(diameter>0.0):
+                diameter -= 1.0
+            else:
+                diameter = 100.0
+
+	if(adjust):
             key = rk.get_key_nonblocking(fd)
             if key == "UP" and diameter < 4.0:
                 diameter += step
             elif key == "DOWN" and diameter > 0.1:
                 diameter -= step
+            elif key == "RIGHT" and voltage <= 100.0 and not image:
+		voltage += 1.0
+	    elif key == "LEFT" and voltage >= 0.0 and not image:
+		voltage -= 1.0
             elif key == "ESC" or key == "QUIT":
                 break
-        else:
-            if(diameter>0.0):
-                diameter -= 1.0
-            else:
-                diameter = 100.0
     
         # full voltage + diameter csv payload
         payload = f"{voltage:.2f},{diameter:.3f}\n"
