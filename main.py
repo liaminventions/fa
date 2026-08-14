@@ -106,7 +106,7 @@ try:
                 # process just one still
                 img = cv2.imread(IMAGE_PATH)
                 voltage = process(img)
-	    elif not adjust: 
+            elif not adjust: 
                 # example voltage data
                 if(voltage<100.0):
                     voltage += 1.0
@@ -132,22 +132,22 @@ try:
                         diameter = result["value"]
                     except ValueError as e:
                         print("decode skip:", e)
-        elif not adjust:
-            if(diameter>0.0):
-                diameter -= 1.0
+            elif not adjust:
+                if(diameter>0.0):
+                    diameter -= 1.0
             else:
                 diameter = 100.0
 
-	if(adjust):
+        if(adjust):
             key = rk.get_key_nonblocking(fd)
             if key == "UP" and diameter < 4.0:
                 diameter += step
             elif key == "DOWN" and diameter > 0.1:
                 diameter -= step
             elif key == "RIGHT" and voltage <= 100.0 and not image:
-		voltage += 1.0
-	    elif key == "LEFT" and voltage >= 0.0 and not image:
-		voltage -= 1.0
+                voltage += 1.0
+            elif key == "LEFT" and voltage >= 0.0 and not image:
+                voltage -= 1.0
             elif key == "ESC" or key == "QUIT":
                 break
     

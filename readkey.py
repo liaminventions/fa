@@ -41,14 +41,14 @@ def get_key_nonblocking(fd):
 
       if ch2 == "[":
         if ch3 == "A":
-	  return "UP"
+            return "UP"
         elif ch3 == "B":
-          return "DOWN"
-	elif ch3 == "C":
-	  return "RIGHT"
-	elif ch3 == "D":
-	  return "LEFT"
-      return "ESC"
+            return "DOWN"
+        elif ch3 == "C":
+            return "RIGHT"
+        elif ch3 == "D":
+            return "LEFT"
+        return "ESC"
 
     if ch.lower() == "q":
       return "QUIT"
