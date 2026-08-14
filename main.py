@@ -30,7 +30,7 @@ diameter = 0.0
 # test mode
 # disables reading from real sensors for testing
 # away from the actual filabot machine
-test = False
+test = True
 
 # image mode
 # enables processing on just one still image,

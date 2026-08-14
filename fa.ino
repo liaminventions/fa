@@ -853,15 +853,19 @@ void stepSpooler() {
     renderer.drawItem(dBuf,0,2);
     nativeDelay(100);
   }  
+  while(digitalRead(8) == 0) {}
+  nativeDelay(20);
   double startmm = mm;
   clearScreen();
   renderer.drawItem("moving +10%",0,0);
+  st.WritePosEx(SPOOL_ID, calcPos(SPOOL_ID, spoolLoad + 10.0), spoolSpeed, 25); 
   while(digitalRead(8) != 0) {
     renderer.moveCursor(0,1);
     renderer.drawItem(dBuf,0,2);
     nativeDelay(100);
   }  
-  st.WritePosEx(SPOOL_ID, calcPos(SPOOL_ID, spoolLoad + 10.0), spoolSpeed, 25); 
+  while(digitalRead(8) == 0) {}
+  nativeDelay(20);
   double endmm = mm;
   automate = false;  
   calibrating = false; 
