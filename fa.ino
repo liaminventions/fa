@@ -902,11 +902,12 @@ void stepSpooler() {
   waitButtonDepress();  
   clearScreen();
   renderer.moveCursor(0,0);
-  double calc = (endmm - startmm)/20.0
+  double calc = (endmm - startmm)/20.0;
   char res[10];
-  dtostrf(res, 6, 4, calc);
+  dtostrf(calc, 6, 4, res);
   renderer.drawItem("estimated pg:",0,0);
   renderer.moveCursor(0,1);
   renderer.drawItem(res,0,0);
+  waitButtonDepress();  
   menu.show();
 }
