@@ -17,6 +17,7 @@
 #include <ItemSubMenu.h>
 #include <ItemBack.h>
 #include <ItemLabel.h>
+#include <ItemRange.h>
 #include <LcdMenu.h>
 #include <MenuScreen.h>
 #include <SimpleRotary.h>
@@ -40,6 +41,13 @@ void nativeDelay(uint32_t ms) {
     }
 }
 //
+
+// target diameter (mm)
+float targetDiameter = 1.75;
+
+void updateDiameter(float d) {
+  targetDiameter = d;
+}
 
 // lcd setup
 #define LCD_ROWS 2
@@ -113,7 +121,7 @@ MENU_SCREEN(automatingScreen, automatingItems,
             ITEM_COMMAND("STOP", stop));
 MENU_SCREEN(settingsScreen, settingsItems,
             ITEM_LABEL("settings"),
-            ITEM_BASIC("diameter"),
+            ITEM_RANGE("diameter", 1.75f, 0.05f, 0.1f, 3.0f, updateDiameter, "%.2f", 1, true),
             ITEM_BACK());
 MENU_SCREEN(debugScreen, debugItems,
             ITEM_COMMAND("diamSensor", diamTest),
@@ -210,9 +218,6 @@ void parseLine(char* line) {
   }
 }  
 
-// target diameter (mm)
-double targetDiameter = 1.75;
-
 // loading target knob positions
 double extLoad = 8.0;
 double spoolLoad = 12.0;
@@ -228,7 +233,7 @@ double extSpeed = 250.0;
 const double DEAD_DISTANCE = 250.0;
 
 // tune this to before it droops / hits cooler:
-const float SPOOLER_MIN_SAFE = 20.0; // Lowest safe operating knob value
+const float SPOOLER_MIN_SAFE = 4.0; // Lowest safe operating knob value
 // tune this to before it snaps:
 const float SPOOLER_MAX_SAFE = 70.0; // Highest safe operating knob value
 
@@ -267,10 +272,15 @@ unsigned long dynamicRefreshPeriod = 1000;
 double integralSum = 0.0;
 
 int controlSystem() {
+    Serial.println("running control sys !!");
+
     // effective speed bounded safely
     float effectiveKnob = spoolerKnobValue;
     if (effectiveKnob < SPOOLER_MIN_SAFE) effectiveKnob = SPOOLER_MIN_SAFE;
     if (effectiveKnob > SPOOLER_MAX_SAFE) effectiveKnob = SPOOLER_MAX_SAFE;
+
+    Serial.print("effectiveKnob:");
+    Serial.println(effectiveKnob);
 
     // calculate real-time speed and dead time
     float currentSpeedMMs = (effectiveKnob / 100.0) * FILAMENT_SPEED_AT_MAX_KNOB;
@@ -307,7 +317,10 @@ int controlSystem() {
       integralSum = potentialIntegral; 
     }  
 
-    return newKnobOutput;
+    Serial.print("newKnobOutput:");
+    Serial.println(newKnobOutput);
+
+    return calcPos(SPOOL_ID, newKnobOutput);
 }
 
 void handleRPI() {
@@ -361,10 +374,13 @@ void runControlCycle() {
 
     if (controlCounter >= (dynamicRefreshPeriod / TICK_PERIOD_MS)) {
         controlCounter = 0;        
+        int cs = controlSystem();
+        Serial.print("controlOutputTicks:");
+        Serial.println(cs);
         // Position[0] = controlSystem();
         // Position[1] = extLoad;
         // st.SyncWritePosEx(ID, 2, Position, Speed, ACC);
-        st.WritePosEx(SPOOL_ID, controlSystem(), spoolSpeed, 50);
+        st.WritePosEx(SPOOL_ID, cs, spoolSpeed, 50);
     }
 
     if (tickCounter >= TICK_CYCLES) {
@@ -424,6 +440,10 @@ void runControlCycle() {
         Serial.println(mm);
 
         spoolerKnobValue = posFromServo(SPOOL_ID, SpoolPos);
+        Serial.print("spoolerKnobValue:");
+        Serial.println(spoolerKnobValue);
+        Serial.print("dynamicRefreshPeriod:");
+        Serial.println(dynamicRefreshPeriod);
     }
     
 }
@@ -637,30 +657,29 @@ int calcPos(int id, double pos) {
 }  
 
 // servo ticks -> 0-100 range
-int posFromServo(int id, int servo_pos) {
-    int most;
-    int least;
+double posFromServo(int id, int servo_pos) {
+  double most;
+    double least;
 
-    // spool  
     if (id == SPOOL_ID) {
-        most = spoolMost;
-        least = spoolLeast;
-    // extruder  
+        most = (double)spoolMost;
+        least = (double)spoolLeast;
     } else if (id == EXT_ID) {
-        most = extMost;
-        least = extLeast;
-    // error  
+        most = (double)extMost;
+        least = (double)extLeast;
     } else {
         return -999999;
     }  
 
-    // clamp
-    servo_pos = constrain(servo_pos, least, most);
+    // Ensure constraints use proper low and high bounds
+    double min_val = fmin(most, least);
+    double max_val = fmax(most, least);
+    servo_pos = constrain(servo_pos, min_val, max_val);
 
-    // map
-    double knob_val = mapf(servo_pos, most, least, 0.0, 100.0);
+    // Map servo position back to 0-100
+    double knob_val = mapf((double)servo_pos, (double)most, (double)least, 0.0, 100.0);
 
-    // invert again
+    // Invert 
     return constrain(100.0 - knob_val, 0.0, 100.0);
 
 }

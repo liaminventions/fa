@@ -16,8 +16,13 @@ import sys
 import serial
 import time
 import cv2
+import fcntl
+import os
+import termios
+import tty
 from digimatic_decode import decode_frame
 from process_image import process
+import readkey as rk
 
 s = serial.Serial('/dev/serial0', 115200)
 sd = None
@@ -39,14 +44,21 @@ test = True
 # otherwise, it will use the full camera stream and send in the stream payload
 image = False
 
+# adjust mode
+# when on (and in test mode), the diameter will be able to be adjusted manually in the tty
+# instead of dummy data
+adjust = True
+
+step = 0.05
+
 IMAGE_PATH = None
 CAMERA = None
 
 if(image):
     IMAGE_PATH = sys.argv[1]  
-if(test):
+if test == True and adjust == False:
     diameter = 100.0
-else:
+elif not adjust:
     # if not, add sensor port / camera
     sd = serial.Serial('/dev/ttyACM0', 115200, timeout=1)
     if not image:
@@ -65,6 +77,9 @@ if not test and not image:
     if not cap.isOpened():
         print("could not open camera")
         sys.exit(1)
+    
+fd, old_settings, old_flags = rk.setup_nonblocking()
+
 try:
     while True:
         # echo data *from* arduino
@@ -94,7 +109,7 @@ try:
             else:
                 # example voltage data
                 if(voltage<100.0):
-                    voltage+=1.0
+                    voltage += 1.0
                 else:
                     voltage = 0.0
     
@@ -117,6 +132,14 @@ try:
                         diameter = result["value"]
                     except ValueError as e:
                         print("decode skip:", e)
+        elif(adjust):
+            key = rk.get_key_nonblocking(fd)
+            if key == "UP" and diameter < 4.0:
+                diameter += step
+            elif key == "DOWN" and diameter > 0.1:
+                diameter -= step
+            elif key == "ESC" or key == "QUIT":
+                break
         else:
             if(diameter>0.0):
                 diameter -= 1.0
@@ -126,7 +149,8 @@ try:
         # full voltage + diameter csv payload
         payload = f"{voltage:.2f},{diameter:.3f}\n"
         # echo
-        print(payload, end="")
+        sys.stdout.write(payload + "\r")
+        sys.stdout.flush()
         # send to arduino
         s.write(payload.encode("ascii"))
     
@@ -135,5 +159,6 @@ try:
 except KeyboardInterrupt:
     pass
 finally:
+    rk.restore_terminal(fd, old_settings, old_flags)
     if cap is not None:
         cap.release()
