@@ -41,6 +41,37 @@ void nativeDelay(uint32_t ms) {
 }
 //  
 
+// target diameter (mm)
+double targetDiameter = 1.75;
+
+// loading target knob positions
+double extLoad = 8.0;
+double spoolLoad = 12.0;
+
+// servo speeds
+double spoolSpeed = 2500.0;
+double extSpeed = 250.0;
+
+// CONTROL SYSTEM
+// TODO: TUNE
+
+// diameter -> spooler 
+
+// > update delay
+// (changes to spooler speed are affecting the plastic at the extruder tip,
+// so this delay is how long it takes for the filament to cross the airpath/cooling area)
+// TODO: make this proportional/related to extruder speed
+double updateDelay = 5.00;
+
+// > pid
+double kP = 0.50;
+double kI = 0.00;
+
+// (pi)
+double kD = 0.00;
+
+// END - CONTROL SYSTEM
+
 // lcd setup
 #define LCD_ROWS 2
 #define LCD_COLS 16
@@ -177,8 +208,9 @@ byte idx = 0;
 bool gotLine = false;
 char line[MAX_LEN];
 
-double readings[10]; // adjust size
-int nRead = 0;
+// serial data buffers
+char dBuf[10];
+char vBuf[10];
 
 void pollSerialLine() {  
   while (Serial2.available()) {    
@@ -214,37 +246,55 @@ volatile bool calibrating = false;
 TaskHandle_t controlTaskHandle = NULL;
 
 const uint64_t TICK_PERIOD_MS = 20;
-const TickType_t CONTROL_PERIOD_TICKS = pdMS_TO_TICKS(TICK_PERIOD_MS); // 50Hz control loop
-const float CONTROL_DT = 0.020f;
+const TickType_t PERIOD_TICKS = pdMS_TO_TICKS(TICK_PERIOD_MS); // 50Hz control loop
+
+const uint64_t CONTROL_PERIOD_MS = (uint64_t)(updateDelay * 1000.0 + 0.5);
+const TickType_t CONTROL_PERIOD_TICKS = pdMS_TO_TICKS(CONTROL_PERIOD_MS); // tick every updateDelay
+const float CONTROL_DT = updateDelay;
 
 bool toggleState = false;
 uint16_t toggleCounter = 0;
-uint16_t serialCounter = 0;
+uint16_t tickCounter = 0;
+uint16_t controlCounter = 0;
 // how many cycles for each toggle
 const uint16_t TOGGLE_CYCLES = (10000 / TICK_PERIOD_MS); 
-const uint16_t SERIAL_CYCLES = 16; 
+const uint16_t TICK_CYCLES = 16; 
+const uint16_t CONTROL_CYCLES = (CONTROL_PERIOD_MS / TICK_PERIOD_MS);
 
-char dBuf[10];
-char vBuf[10];
+// pid
+
+double error_prev = 0.0;
+double integral = 0.0;
+
+int controlSystem() {
+    double error = targetDiameter - mm;
+    integral = integral + (error * CONTROL_DT);
+    double derivative = (error - error_prev) / CONTROL_DT;
+    // all terms are inverse because
+    // positive error = strand too thin -> *decrease* (-) speed
+    // negative error = strand too thick -> *increase* (+) speed
+    double output = (-kP * error) + (-kI * integral) + (-kD * derivative);
+
+    // spooler speed 
+    int target = calcPos(SPOOL_ID, output);
+
+    error_prev = error;
+
+    return target;
+}
 
 void handleRPI() {
     //Serial2.println("PING");
     pollSerialLine();
     if (gotLine) {    
       gotLine = false;
-      // convert line -> double   
-      //double x = strtod(line, nullptr);
-      // store or use immediately    
-      //if (nRead < (int)(sizeof(readings)/sizeof(readings[0]))) {      
-      //  readings[nRead++] = x;
-      //}
-      //volts = x;
+      // convert lines to doubles  
       dtostrf(volts, 0, 2, vBuf);
       dtostrf(mm, 0 , 3, dBuf);
-      Serial2.print("r");
-      Serial2.print(vBuf);
-      Serial2.print(",");
-      Serial2.println(dBuf);
+      //Serial2.print("r");
+      //Serial2.print(vBuf);
+      //Serial2.print(",");
+      //Serial2.println(dBuf);
     }  
 }
 
@@ -254,33 +304,43 @@ void runControlCycle() {
     //Serial.print("r");
     //Serial.println(volts);
     // sample speed and accel
-    Speed[0] = 2500;
-    Speed[1] = 2500;
+    Speed[0] = spoolSpeed;
+    Speed[1] = extSpeed;
     ACC[0] = 50;
     ACC[1] = 50;
 
-    if(!calibrating) { toggleCounter++; }
-    serialCounter++;
+    if(!calibrating) { 
+        // toggleCounter++; 
+        controlCounter++;
+    }
+    tickCounter++;
 
-    if (toggleCounter >= TOGGLE_CYCLES) {
-        toggleCounter = 0;
-        toggleState = !toggleState;
-        if(toggleState) {
-            Position[0] = spoolMost;
-            Position[1] = extLeast;
-            // 2 is length of ID
-            st.SyncWritePosEx(ID, 2, Position, Speed, ACC);  
-            // st.WritePosEx(SPOOL_ID, 4096, 1500, 50);  
-        } else {
-            Position[0] = spoolLeast;
-            Position[1] = extMost;
-            st.SyncWritePosEx(ID, 2, Position, Speed, ACC);  
-            // st.WritePosEx(SPOOL_ID, 0, 1500, 50);  
-        }  
-    }  
+    // if (toggleCounter >= TOGGLE_CYCLES) {
+    //     toggleCounter = 0;
+    //     toggleState = !toggleState;
+    //     if(toggleState) {
+    //         Position[0] = spoolMost;
+    //         Position[1] = extLeast;
+    //         // 2 is length of ID
+    //         st.SyncWritePosEx(ID, 2, Position, Speed, ACC);  
+    //         // st.WritePosEx(SPOOL_ID, 4096, 1500, 50);  
+    //     } else {
+    //         Position[0] = spoolLeast;
+    //         Position[1] = extMost;
+    //         st.SyncWritePosEx(ID, 2, Position, Speed, ACC);  
+    //         // st.WritePosEx(SPOOL_ID, 0, 1500, 50);  
+    //     }  
+    // }  
 
-    if (serialCounter >= SERIAL_CYCLES) {
-        serialCounter = 0;
+    if (controlCounter >= CONTROL_CYCLES) {
+        controlCounter = 0;
+        Position[0] = controlSystem();
+        Position[1] = extLoad;
+        st.SyncWritePosEx(ID, 2, Position, Speed, ACC);
+    }
+
+    if (tickCounter >= TICK_CYCLES) {
+        tickCounter = 0;
 
         if(st.FeedBack(SPOOL_ID)!=-1){
             SpoolPos = st.ReadPos(SPOOL_ID);
@@ -331,6 +391,11 @@ void runControlCycle() {
         // Serial.println(ExtMove);
         // Serial.print("ExtCurrent:");
         // Serial.println(ExtCurrent);
+        
+        Serial.print("mm:");
+        Serial.println(mm);
+
+        controlSystem();
     }
     
 }
@@ -346,7 +411,7 @@ void controlTask(void* pvParameters) {
 
         while (automate) {
             runControlCycle();
-            vTaskDelayUntil(&lastWakeTime, CONTROL_PERIOD_TICKS);
+            vTaskDelayUntil(&lastWakeTime, PERIOD_TICKS);
         }
 
         // Park until resumed again
@@ -431,7 +496,7 @@ void setup() {
     st.LockEprom(EXT_ID);
 
     // set current position to 1024 (2048 unscaled, middle)
-    // (zeroing the encoder)
+    // (zeroing the encoders)
     st.EnableTorque(SPOOL_ID, 128);
     st.EnableTorque(EXT_ID, 128);
 
@@ -505,7 +570,13 @@ void testServo(int ID, int P0 = 0, int P1 = 4096, int V = 1500, int A = 50) {
     nativeDelay(ceil(((P1-P0)/V)*1000+100));
 }  
 
-int calcPos(int id, int pos) {
+double mapf(double x, double in_min, double in_max, double out_min, double out_max) {
+    return (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min;
+}
+
+// position in double range 0-100 -> actual servo position in servo ticks
+// these also map those double-precision ranges to the nearest integer servo position tick
+int calcPos(int id, double pos) {
     // pos = 0 -> 100
     // 100 is the knobs largest value, and the servo's least value
     // output = least -> most
@@ -513,10 +584,9 @@ int calcPos(int id, int pos) {
     // since when the value of the knob increases,
     // the servo's position actually decreases.  
 
-    // first, let's get the inverse of pos (clamped)
-    // since the servo is inverted from the actual knob
-    // 0 -> 100, 25 -> 75, -x -> 100, etc
-    pos = constrain(100 - pos, 0, 100);
+    // clamp and invert
+    pos = constrain(pos, 0.0, 100.0);
+    int inverted_pos = 100.0 - pos;
 
     int most;
     int least;
@@ -534,25 +604,37 @@ int calcPos(int id, int pos) {
         return -999999;
     }  
 
-    // ranges  
-    int input_start = 0;
-    int input_end = 100;
-    // sign is reversed
-    int output_start = most;
-    int output_end = least;
+    double mapped = mapf(inverted_pos, 0.0, 100.0, most, least);
+    return (int)floor(mapped + 0.5);
+}  
 
-    // Source - https://stackoverflow.com/a/5732390
-    // Posted by Alok Singhal
-    // Retrieved 2026-07-18, License - CC BY-SA 3.0
+// servo ticks -> 0-100 range
+int posFromServo(int id, int servo_pos) {
+    int most;
+    int least;
 
-    // this is essentially a rounded cross-product (plus an offset)
-    // pos/100 = x/(end-start)
-    // output = x + start
+    // spool  
+    if (id == SPOOL_ID) {
+        most = spoolMost;
+        least = spoolLeast;
+    // extruder  
+    } else if (id == EXT_ID) {
+        most = extMost;
+        least = extLeast;
+    // error  
+    } else {
+        return -999999;
+    }  
 
-    double slope = 1.0 * (output_end - output_start) / (input_end - input_start);
-    int output = output_start + floor((slope * (pos - input_start)) + 0.5);
+    // clamp
+    servo_pos = constrain(servo_pos, least, most);
 
-    return output;
+    // map
+    double knob_val = mapf(servo_pos, most, least, 0.0, 100.0);
+
+    // invert again
+    return constrain(100.0 - knob_val, 0.0, 100.0);
+
 }
 
 // callback functions
@@ -659,8 +741,8 @@ void loadStart() {
     nativeDelay(1000);
     renderer.drawItem("",0,9);
     
-    st.WritePosEx(EXT_ID, calcPos(EXT_ID, 8), 250, 25); 
-    st.WritePosEx(SPOOL_ID, calcPos(SPOOL_ID, 12), 250, 25); 
+    st.WritePosEx(EXT_ID, calcPos(EXT_ID, extLoad), extSpeed, 25); 
+    st.WritePosEx(SPOOL_ID, calcPos(SPOOL_ID, spoolLoad), spoolSpeed, 25); 
 
     menu.setScreen(loadingScreen);
     menu.show();
