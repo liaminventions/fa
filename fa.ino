@@ -237,7 +237,7 @@ const float SPOOLER_MIN_SAFE = 4.0; // Lowest safe operating knob value
 // tune this to before it snaps:
 const float SPOOLER_MAX_SAFE = 70.0; // Highest safe operating knob value
 
-// based on datasheet of spooler, 
+// based on datasheet of spooler, mm/s
 // but may adjust later using max_safe instead of knob max
 // and use a tachometer to get a real-life measurement
 const float FILAMENT_SPEED_AT_MAX_KNOB = 198.97; 
@@ -876,8 +876,8 @@ void stepSpooler() {
   nativeDelay(20);
   double startmm = mm;
   clearScreen();
-  renderer.drawItem("moving +10%",0,0);
-  st.WritePosEx(SPOOL_ID, calcPos(SPOOL_ID, spoolLoad + 10.0), spoolSpeed, 25); 
+  renderer.drawItem("moving +20%",0,0);
+  st.WritePosEx(SPOOL_ID, calcPos(SPOOL_ID, spoolLoad + 20.0), spoolSpeed, 25); 
   while(digitalRead(8) != 0) {
     renderer.moveCursor(0,1);
     renderer.drawItem(dBuf,0,2);
@@ -900,5 +900,13 @@ void stepSpooler() {
   renderer.moveCursor(0,1);
   renderer.drawItem(mm2,0,0);
   waitButtonDepress();  
+  clearScreen();
+  renderer.moveCursor(0,0);
+  double calc = (endmm - startmm)/20.0
+  char res[10];
+  dtostrf(res, 6, 4, calc);
+  renderer.drawItem("estimated pg:",0,0);
+  renderer.moveCursor(0,1);
+  renderer.drawItem(res,0,0);
   menu.show();
 }
