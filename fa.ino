@@ -39,38 +39,7 @@ void nativeDelay(uint32_t ms) {
         delayMicroseconds(1000);
     }
 }
-//  
-
-// target diameter (mm)
-double targetDiameter = 1.75;
-
-// loading target knob positions
-double extLoad = 8.0;
-double spoolLoad = 12.0;
-
-// servo speeds
-double spoolSpeed = 2500.0;
-double extSpeed = 250.0;
-
-// CONTROL SYSTEM
-// TODO: TUNE
-
-// diameter -> spooler 
-
-// > update delay
-// (changes to spooler speed are affecting the plastic at the extruder tip,
-// so this delay is how long it takes for the filament to cross the airpath/cooling area)
-// TODO: make this proportional/related to extruder speed
-double updateDelay = 5.00;
-
-// > pid
-double kP = 0.50;
-double kI = 0.00;
-
-// (pi)
-double kD = 0.00;
-
-// END - CONTROL SYSTEM
+//
 
 // lcd setup
 #define LCD_ROWS 2
@@ -150,6 +119,7 @@ MENU_SCREEN(debugScreen, debugItems,
             ITEM_COMMAND("diamSensor", diamTest),
             ITEM_COMMAND("servoTest", servoTest),
             ITEM_COMMAND("voltMeter", voltTest),
+            ITEM_COMMAND("step spooler", stepSpooler),
             ITEM_BACK());
 // clang-format on
 
@@ -238,7 +208,37 @@ void parseLine(char* line) {
     volts = atof(line);
     mm = atof(commaPos + 1);
   }
-}
+}  
+
+// target diameter (mm)
+double targetDiameter = 1.75;
+
+// loading target knob positions
+double extLoad = 8.0;
+double spoolLoad = 12.0;
+
+// servo speeds
+double spoolSpeed = 2500.0;
+double extSpeed = 250.0;
+
+// CONTROL SYSTEM
+// ** TODO: TUNE **
+
+// distance from filameasure to hotend tip (in mm)
+const double DEAD_DISTANCE = 250.0;
+
+// tune this to before it droops / hits cooler:
+const float SPOOLER_MIN_SAFE = 20.0; // Lowest safe operating knob value
+// tune this to before it snaps:
+const float SPOOLER_MAX_SAFE = 70.0; // Highest safe operating knob value
+
+// based on datasheet of spooler, 
+// but may adjust later using max_safe instead of knob max
+// and use a tachometer to get a real-life measurement
+const float FILAMENT_SPEED_AT_MAX_KNOB = 198.97; 
+
+float ProcessGain = 0.02; // change in mm diameter per one unit change of the knob value
+float Ti = 1.5;           // time constant in seconds
 
 // rtos control task
 volatile bool automate = false;
@@ -248,9 +248,9 @@ TaskHandle_t controlTaskHandle = NULL;
 const uint64_t TICK_PERIOD_MS = 20;
 const TickType_t PERIOD_TICKS = pdMS_TO_TICKS(TICK_PERIOD_MS); // 50Hz control loop
 
-const uint64_t CONTROL_PERIOD_MS = (uint64_t)(updateDelay * 1000.0 + 0.5);
-const TickType_t CONTROL_PERIOD_TICKS = pdMS_TO_TICKS(CONTROL_PERIOD_MS); // tick every updateDelay
-const float CONTROL_DT = updateDelay;
+// const uint64_t CONTROL_PERIOD_MS = 1000;
+// const TickType_t CONTROL_PERIOD_TICKS = pdMS_TO_TICKS(CONTROL_PERIOD_MS); // tick every updateDelay
+// const double CONTROL_DT = 1.0;
 
 bool toggleState = false;
 uint16_t toggleCounter = 0;
@@ -259,28 +259,55 @@ uint16_t controlCounter = 0;
 // how many cycles for each toggle
 const uint16_t TOGGLE_CYCLES = (10000 / TICK_PERIOD_MS); 
 const uint16_t TICK_CYCLES = 16; 
-const uint16_t CONTROL_CYCLES = (CONTROL_PERIOD_MS / TICK_PERIOD_MS);
 
-// pid
-
-double error_prev = 0.0;
-double integral = 0.0;
+// Variable Dead-Time Dominant Process PI Controller with Lambda calculation
+double spoolerKnobValue = 0.0;
+unsigned long lastUpdateTime = 0;
+unsigned long dynamicRefreshPeriod = 1000; 
+double integralSum = 0.0;
 
 int controlSystem() {
-    double error = targetDiameter - mm;
-    integral = integral + (error * CONTROL_DT);
-    double derivative = (error - error_prev) / CONTROL_DT;
-    // all terms are inverse because
-    // positive error = strand too thin -> *decrease* (-) speed
-    // negative error = strand too thick -> *increase* (+) speed
-    double output = (-kP * error) + (-kI * integral) + (-kD * derivative);
+    // effective speed bounded safely
+    float effectiveKnob = spoolerKnobValue;
+    if (effectiveKnob < SPOOLER_MIN_SAFE) effectiveKnob = SPOOLER_MIN_SAFE;
+    if (effectiveKnob > SPOOLER_MAX_SAFE) effectiveKnob = SPOOLER_MAX_SAFE;
 
-    // spooler speed 
-    int target = calcPos(SPOOL_ID, output);
+    // calculate real-time speed and dead time
+    float currentSpeedMMs = (effectiveKnob / 100.0) * FILAMENT_SPEED_AT_MAX_KNOB;
+    float calculatedDeadTime = DEAD_DISTANCE / currentSpeedMMs; 
+    
+    // recalculate 4 times per deadtime
+    float sampleTimeSec = calculatedDeadTime / 4.0;
+    dynamicRefreshPeriod = sampleTimeSec * 1000.0; 
 
-    error_prev = error;
+    // Safety clamps on the timer window (200ms to 4s)
+    if (dynamicRefreshPeriod < 200)  dynamicRefreshPeriod = 200;
+    if (dynamicRefreshPeriod > 4000) dynamicRefreshPeriod = 4000;
 
-    return target;
+    // 5. Calculate error (Fat filament = speed up puller)
+    float error = mm - targetDiameter; 
+
+    // 6. Recalculate Lambda gains
+    float lambda = calculatedDeadTime; 
+    float Kc = Ti / (ProcessGain * (calculatedDeadTime + lambda));
+    float Ki = Kc * (sampleTimeSec / Ti);
+
+    // 7. Update Integral Term
+    float potentialIntegral = integralSum + (Ki * error);
+
+    // 8. Compute target knob output
+    float newKnobOutput = (Kc * error) + potentialIntegral;
+
+    // 9. Hard Clamp to your safe operational window (No snapping!)
+    if (newKnobOutput > SPOOLER_MAX_SAFE) {
+      newKnobOutput = SPOOLER_MAX_SAFE;
+    } else if (newKnobOutput < SPOOLER_MIN_SAFE) {
+      newKnobOutput = SPOOLER_MIN_SAFE;
+    } else {
+      integralSum = potentialIntegral; 
+    }  
+
+    return newKnobOutput;
 }
 
 void handleRPI() {
@@ -332,11 +359,12 @@ void runControlCycle() {
     //     }  
     // }  
 
-    if (controlCounter >= CONTROL_CYCLES) {
-        controlCounter = 0;
-        Position[0] = controlSystem();
-        Position[1] = extLoad;
-        st.SyncWritePosEx(ID, 2, Position, Speed, ACC);
+    if (controlCounter >= (dynamicRefreshPeriod / TICK_PERIOD_MS)) {
+        controlCounter = 0;        
+        // Position[0] = controlSystem();
+        // Position[1] = extLoad;
+        // st.SyncWritePosEx(ID, 2, Position, Speed, ACC);
+        st.WritePosEx(SPOOL_ID, controlSystem(), spoolSpeed, 50);
     }
 
     if (tickCounter >= TICK_CYCLES) {
@@ -395,7 +423,7 @@ void runControlCycle() {
         Serial.print("mm:");
         Serial.println(mm);
 
-        controlSystem();
+        spoolerKnobValue = posFromServo(SPOOL_ID, SpoolPos);
     }
     
 }
@@ -544,7 +572,7 @@ void startupAnim() {
     renderer.moveCursor(0,0);
     renderer.drawItem("make sure", 0, 0);
     renderer.moveCursor(0,1);
-    renderer.drawItem("servos at 7.56v", 0, 2);
+    renderer.drawItem("servos at 7.5-8v", 0, 2);
     nativeDelay(1500);
 }  
 
@@ -662,6 +690,11 @@ void waitButtonPress() {
     while(digitalRead(8) != 0) {}
 }  
 
+void waitButtonDepress() {
+    while(digitalRead(8) != 0) {}
+    while(digitalRead(8) == 0) {}
+}  
+
 void calibrateServos() {  
     calibrating = true;  
     automate = true;
@@ -724,8 +757,7 @@ void calibrateServos() {
     st.EnableTorque(EXT_ID, 1);
 }  
 
-void loadStart() {
-    menu.hide();
+void extrude() {
     renderer.moveCursor(0,0);
     renderer.drawItem("EXTRUDING IN",0,0);
     renderer.moveCursor(0,1);
@@ -743,9 +775,19 @@ void loadStart() {
     
     st.WritePosEx(EXT_ID, calcPos(EXT_ID, extLoad), extSpeed, 25); 
     st.WritePosEx(SPOOL_ID, calcPos(SPOOL_ID, spoolLoad), spoolSpeed, 25); 
+}  
 
+void loadStart() {
+    menu.hide();
+    extrude();  
     menu.setScreen(loadingScreen);
     menu.show();
+}  
+
+void automateStart() {
+    automate = true;
+    vTaskResume(controlTaskHandle);
+    menu.setScreen(automatingScreen);
 }  
 
 void stop() {
@@ -755,12 +797,6 @@ void stop() {
     // digitalWrite(LED_BUILTIN, LOW);
     menu.setScreen(mainScreen);
 }  
-
-void automateStart() {
-    automate = true;
-    vTaskResume(controlTaskHandle);
-    menu.setScreen(automatingScreen);
-}
 
 // test voltage sensor
 void voltTest() {
@@ -775,7 +811,8 @@ void voltTest() {
     renderer.moveCursor(0,1);
     renderer.drawItem(vBuf,0,2);
     nativeDelay(100);
-  }
+  }  
+  while(digitalRead(8) == 0) {}
   automate = false;  
   calibrating = false; 
   menu.show();
@@ -794,8 +831,51 @@ void diamTest() {
     renderer.moveCursor(0,1);
     renderer.drawItem(dBuf,0,2);
     nativeDelay(100);
-  }
+  }  
+  while(digitalRead(8) == 0) {}
   automate = false;  
   calibrating = false; 
+  menu.show();
+}
+
+// step spooler
+void stepSpooler() {
+  menu.hide();
+  clearScreen();
+  extrude();
+  clearScreen();
+  calibrating = true;  
+  automate = true;
+  vTaskResume(controlTaskHandle);
+  renderer.drawItem("press to sample",0,0);
+  while(digitalRead(8) != 0) {
+    renderer.moveCursor(0,1);
+    renderer.drawItem(dBuf,0,2);
+    nativeDelay(100);
+  }  
+  double startmm = mm;
+  clearScreen();
+  renderer.drawItem("moving +10%",0,0);
+  while(digitalRead(8) != 0) {
+    renderer.moveCursor(0,1);
+    renderer.drawItem(dBuf,0,2);
+    nativeDelay(100);
+  }  
+  st.WritePosEx(SPOOL_ID, calcPos(SPOOL_ID, spoolLoad + 10.0), spoolSpeed, 25); 
+  double endmm = mm;
+  automate = false;  
+  calibrating = false; 
+  clearScreen();  
+  renderer.drawItem("RESULTS",0,0);
+  nativeDelay(1000);
+  clearScreen();  
+  char mm1[10];
+  char mm2[10];
+  dtostrf(startmm, 6, 4, mm1);
+  dtostrf(endmm, 6, 4, mm2);
+  renderer.drawItem(mm1,0,0);
+  renderer.moveCursor(0,1);
+  renderer.drawItem(mm2,0,0);
+  waitButtonDepress();  
   menu.show();
 }
