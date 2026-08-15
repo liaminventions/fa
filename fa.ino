@@ -24,7 +24,7 @@
 #include <LiquidCrystal.h>
 #include <display/LiquidCrystalAdapter.h>
 #include <input/SimpleRotaryAdapter.h>
-#include <renderer/CharacterDisplayRenderer.h>
+#include "renderer.h"
 
 // ..let's not mess with this rn, it works
 #include <avr/wdt.h>
@@ -133,11 +133,38 @@ MENU_SCREEN(debugScreen, debugItems,
 
 // init objects
 LiquidCrystal lcd(rs, en, d4, d5, d6, d7);
-CharacterDisplayRenderer renderer(new LiquidCrystalAdapter(&lcd, LCD_COLS, LCD_ROWS), LCD_COLS, LCD_ROWS);
+Renderer renderer(new LiquidCrystalAdapter(&lcd, LCD_COLS, LCD_ROWS), LCD_COLS, LCD_ROWS);
 LcdMenu menu(renderer);
 SimpleRotary encoder(7, 6, 8);
 SimpleRotaryAdapter rotaryInput(&menu, &encoder);
 SMS_STS st; // bus servo controller
+
+// idle screen
+
+bool isIdle = false;
+
+// dedicated idle/monitoring task
+void monitorDisplayTask(void *pvParameters) {
+  TickType_t xLastWakeTime;
+  const TickType_t xFrequency = pdMS_TO_TICKS(500); // Refresh every 500ms
+  xLastWakeTime = xTaskGetTickCount();
+
+  for (;;) {
+    // Check if idle time has expired (non-blocking)
+
+    if (isIdle) {
+      lcd.setCursor(0, 0);
+      lcd.print("Var1: "); 
+      lcd.print(6);
+      lcd.setCursor(0, 1);
+      lcd.print("Var2: "); 
+      lcd.print(7);
+    }
+
+    // Yield control cleanly to other FreeRTOS tasks
+    vTaskDelayUntil(&xLastWakeTime, xFrequency);
+  }
+}
 
 // servos
 
@@ -480,9 +507,18 @@ void setup() {
     Serial.println("Serial 2 active");
     Serial2.println("PING");
     pinMode(LED_BUILTIN, OUTPUT);
-    
+  
+    xTaskCreate(
+      monitorDisplayTask,   // Function name
+      "MonitorTask",        // Human-readable name
+      256,                  // Stack size (words/bytes depending on arch)
+      NULL,                 // Task parameters
+      tskIDLE_PRIORITY +1,  // Priority
+      NULL                  // Task handle
+    );
+
     // Create task
-    xTaskCreate(controlTask, "control", 256, NULL, tskIDLE_PRIORITY + 1, &controlTaskHandle);
+    xTaskCreate(controlTask, "control", 256, NULL, tskIDLE_PRIORITY + 2, &controlTaskHandle);
     vTaskSuspend(controlTaskHandle); // don't run at all until automate starts
     
     Serial.print(F("Task state: "));
@@ -553,8 +589,28 @@ void setup() {
 
 // loop
 void loop() {
-    renderer.updateTimer();
+//    renderer.updateTimer();
+    // we won't use updateTimer, let's use our own task implementation
+    // so we can have a custom idle screen (replacing the blank screen)  
+    // check for lack of user activity 
+    if (millis() - renderer.getStartTime() >= DISPLAY_TIMEOUT) {
+      menu.hide();
+      isIdle = true;
+    } else {
+      menu.show();
+      isIdle = false;
+    }
+    
     rotaryInput.observe();
+
+    uint8_t rotation = encoder.rotate();
+    uint8_t pressType = encoder.pushType(DOUBLE_PRESS_THRESHOLD);
+
+    // If user turned the encoder or clicked the button, register activity!
+    if (rotation != 0 || pressType != 0) {
+      renderer.setStartTime(millis());
+    }
+    
     menu.poll();
 }  
 
