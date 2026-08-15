@@ -16,13 +16,13 @@ import sys
 import serial
 import time
 import cv2
-import fcntl
-import os
-import termios
-import tty
+#import fcntl
+#import os
+#import termios
+#import tty
 from digimatic_decode import decode_frame
 from process_image import process
-import readkey as rk
+#import readkey as rk
 
 s = serial.Serial('/dev/serial0', 115200)
 sd = None
@@ -78,7 +78,7 @@ if not test and not image:
         print("could not open camera")
         sys.exit(1)
     
-fd, old_settings, old_flags = rk.setup_nonblocking()
+#fd, old_settings, old_flags = rk.setup_nonblocking()
 
 try:
     while True:
@@ -108,7 +108,7 @@ try:
                 voltage = process(img)
             elif not adjust: 
                 # example voltage data
-                if(voltage<100.0):
+                if(voltage<75.0):
                     voltage += 1.0
                 else:
                     voltage = 0.0
@@ -138,18 +138,18 @@ try:
             else:
                 diameter = 100.0
 
-        if(adjust):
-            key = rk.get_key_nonblocking(fd)
-            if key == "UP" and diameter < 4.0:
-                diameter += step
-            elif key == "DOWN" and diameter > 0.1:
-                diameter -= step
-            elif key == "RIGHT" and voltage <= 100.0 and not image:
-                voltage += 1.0
-            elif key == "LEFT" and voltage >= 0.0 and not image:
-                voltage -= 1.0
-            elif key == "ESC" or key == "QUIT":
-                break
+        #if(adjust):
+        #    key = rk.get_key_nonblocking(fd)
+        #    if key == "UP" and diameter < 4.0:
+        #        diameter += step
+        #    elif key == "DOWN" and diameter > 0.1:
+        #        diameter -= step
+        #    elif key == "RIGHT" and voltage <= 100.0 and not image:
+        #        voltage += 1.0
+        #    elif key == "LEFT" and voltage >= 0.0 and not image:
+        #        voltage -= 1.0
+        #    elif key == "ESC" or key == "QUIT":
+        #        break
     
         # full voltage + diameter csv payload
         payload = f"{voltage:.2f},{diameter:.3f}\n"
@@ -164,6 +164,6 @@ try:
 except KeyboardInterrupt:
     pass
 finally:
-    rk.restore_terminal(fd, old_settings, old_flags)
+    #rk.restore_terminal(fd, old_settings, old_flags)
     if cap is not None:
         cap.release()
