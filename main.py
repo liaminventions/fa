@@ -47,7 +47,7 @@ image = False
 # adjust mode
 # when on (and in test mode), vars will be adjusted manually in the tty 
 # instead of any other method (besides if image is on)
-adjust = True
+adjust = False
 
 step = 0.05
 
