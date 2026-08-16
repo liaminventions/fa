@@ -572,6 +572,7 @@ void monitorDisplayTask(void *pvParameters) {
         memset(idleBuf, 0, sizeof(idleBuf));
         dtostrf(volts, 3, 2, idleBuf);
         lcd.print(idleBuf);
+        lcd.setCursor(15,0);
         lcd.print("V");
 
         lcd.setCursor(7,1);
