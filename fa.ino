@@ -8,16 +8,15 @@
 // to run semi-automously; providing a more efficient and accurate process.  
 
 #include <SCServo.h>
-#if defined(ARDUINO_ARCH_AVR)
 #include <Arduino_FreeRTOS.h>
-#endif
+#include <semphr.h>
 #include <ItemCommand.h>
 #include <ItemInput.h>
 #include <ItemInputCharset.h>
 #include <ItemSubMenu.h>
 #include <ItemBack.h>
 #include <ItemLabel.h>
-#include <ItemRange.h>
+// #include <ItemRange.h>
 #include <ItemBool.h>
 #include <LcdMenu.h>
 #include <MenuScreen.h>
@@ -50,6 +49,8 @@ void updateDiameter(float d) {
   targetDiameter = d;
 }
 
+SemaphoreHandle_t lcdMutex;
+
 // lcd setup
 #define LCD_ROWS 2
 #define LCD_COLS 16
@@ -72,8 +73,28 @@ SMS_STS st; // bus servo controller
 int SPOOL_ID = 1;
 int EXT_ID = 2;
 
+// loading target knob positions
+float extLoad = 20.0;
+float spoolLoad = 12.0;
+
+void updateSpoolLoad(float s) {
+  spoolLoad = s;
+}
+
+void updateExtLoad(float e) {
+  extLoad = e;
+}
+
+// servo speeds
+double spoolSpeed = 2500.0;
+double extSpeed = 250.0;
+
+double spoolRecVSpeed = 3000.0;
+double extRecVSpeed = 2500.0;
+
 // callback declarations
 void calibrateServos();
+// void calibrateServosV2();
 void loadStart();
 void stop();  
 void automateStart();
@@ -97,7 +118,7 @@ MENU_SCREEN(mainScreen, mainItems,
             ITEM_SUBMENU("load", loadScreen),
             ITEM_SUBMENU("settings", settingsScreen),
             ITEM_SUBMENU("debug", debugScreen),
-            //ITEM_COMMAND("idle", openIdle),
+            // ITEM_COMMAND("idle", openIdle),
             ITEM_COMMAND("unlock servos", unlockServos),
 //             ITEM_BOOL("torque", false, "on", "off", [](const bool value) {
 //               int val = value ? 1 : 0;
@@ -105,11 +126,13 @@ MENU_SCREEN(mainScreen, mainItems,
 //               st.EnableTorque(EXT_ID, val);
 // })
 );
+
 MENU_SCREEN(calibrateScreen, calibrateItems,
             ITEM_BASIC("!!TURN ALL"),
             ITEM_BASIC("MACHINES OFF!!"),
             ITEM_SUBMENU("info", warnScreen),
             ITEM_COMMAND("go", calibrateServos),
+            // ITEM_COMMAND("go v2", calibrateServosV2),
             ITEM_BACK());
 MENU_SCREEN(loadScreen, loadItems,
             ITEM_BASIC("turn all on"),
@@ -142,7 +165,9 @@ MENU_SCREEN(automatingScreen, automatingItems,
             ITEM_COMMAND("STOP", stop));
 MENU_SCREEN(settingsScreen, settingsItems,
             ITEM_LABEL("settings"),
-            ITEM_RANGE("diameter", 1.75f, 0.05f, 0.1f, 3.0f, updateDiameter, "%.2f", 1, true),
+            // ITEM_RANGE("diameter", 1.75f, 0.05f, 0.1f, 3.0f, updateDiameter, "%.2f", 1, true),
+            // ITEM_RANGE("spoolLoad", 12.0f, 1.0f, 0.0f, 100.0f, updateSpoolLoad, "%.0f", 1, true),
+            // ITEM_RANGE("extLoad", 20.0f, 1.0f, 0.0f, 100.0f, updateExtLoad, "%.0f", 1, true),
             ITEM_BACK());
 MENU_SCREEN(debugScreen, debugItems,
             ITEM_COMMAND("diamSensor", diamTest),
@@ -226,17 +251,6 @@ void parseLine(char* line) {
     mm = atof(commaPos + 1);
   }
 }  
-
-// loading target knob positions
-double extLoad = 8.0;
-double spoolLoad = 12.0;
-
-// servo speeds
-double spoolSpeed = 2500.0;
-double extSpeed = 250.0;
-
-double spoolRecVSpeed = 3000.0;
-double extRecVSpeed = 2500.0;
 
 // CONTROL SYSTEM
 // ** TODO: TUNE **
@@ -527,49 +541,47 @@ void monitorDisplayTask(void *pvParameters) {
 
   for (;;) {
     if (isIdle) {
-    
-      // Check if idle time has expired (non-blocking)
-      //clearScreen();
-      lcd.setCursor(0,0);
-      lcd.print("*");
-      char idleBuf[10];
-      dtostrf(spoolerKnobValue, 3, 1, idleBuf);
-      lcd.setCursor(1,0);
-      lcd.print(idleBuf);
-      lcd.print(" ");
-      lcd.setCursor(7,0);
-      if(warning) {
-        lcd.print("!");
-      }
-      if(critical) {
-        lcd.print("!");
-      } else {
+      if (xSemaphoreTake(lcdMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        // Check if idle time has expired (non-blocking)
+        //clearScreen();
+        lcd.setCursor(0,0);
+        lcd.print("*");
+        char idleBuf[10];
+        dtostrf(spoolerKnobValue, 3, 1, idleBuf);
+        lcd.setCursor(1,0);
+        lcd.print(idleBuf);
         lcd.print(" ");
+        lcd.setCursor(7,0);
+        if(warning) {
+          lcd.print("!");
+        }
+        if(critical) {
+          lcd.print("!");
+        } else {
+          lcd.print(" ");
+        }
+        lcd.setCursor(0,1);
+        lcd.print("-");
+        memset(idleBuf, 0, sizeof(idleBuf));
+        dtostrf(extruderKnobValue, 3, 1, idleBuf);
+        lcd.setCursor(1,1);
+        lcd.print(idleBuf);
+        lcd.print(" ");
+
+        lcd.setCursor(9,0);
+        memset(idleBuf, 0, sizeof(idleBuf));
+        dtostrf(volts, 3, 2, idleBuf);
+        lcd.print(idleBuf);
+        lcd.print("V");
+
+        lcd.setCursor(7,1);
+        memset(idleBuf, 0, sizeof(idleBuf));
+        dtostrf(mm, 3, 3, idleBuf);
+        lcd.print(idleBuf);
+        lcd.print("mm");
       }
-      lcd.setCursor(0,1);
-      lcd.print("-");
-      memset(idleBuf, 0, sizeof(idleBuf));
-      dtostrf(extruderKnobValue, 3, 1, idleBuf);
-      lcd.setCursor(1,1);
-      lcd.print(idleBuf);
-      lcd.print(" ");
-
-      lcd.setCursor(9,0);
-      memset(idleBuf, 0, sizeof(idleBuf));
-      dtostrf(volts, 3, 2, idleBuf);
-      lcd.print(idleBuf);
-      lcd.print("V");
-
-      lcd.setCursor(7,1);
-      memset(idleBuf, 0, sizeof(idleBuf));
-      dtostrf(mm, 3, 3, idleBuf);
-      lcd.print(idleBuf);
-      lcd.print("mm");
-      
-      
-    } else {
-
-    }
+        xSemaphoreGive(lcdMutex);
+      }
 
     // Yield control cleanly to other FreeRTOS tasks
     vTaskDelayUntil(&xLastWakeTime, xFrequency);
@@ -605,6 +617,46 @@ void suspendControlTask() {
   vTaskSuspend(controlTaskHandle);
 }
 
+bool wasRunning = false;
+
+void openIdle() {
+  nativeDelay(1000);
+  menu.hide();
+  if(run) {
+    wasRunning = true;
+  } else {
+    wasRunning = false;
+    resumeControlTask();
+  }
+  isIdle = true;
+}
+
+void buttonCheckTask(void *pvParameters) {
+  TickType_t lastWakeTime = xTaskGetTickCount();
+  const TickType_t checkInterval = pdMS_TO_TICKS(50);
+  
+  while (1) {
+    uint8_t pressType = encoder.pushType(LONG_PRESS_DURATION); 
+    
+    if (pressType == 1) {
+      if (xSemaphoreTake(lcdMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+        menu.process(ENTER);
+        renderer.setStartTime(millis());
+        xSemaphoreGive(lcdMutex);
+      }
+    } else if (pressType == 2) {
+      if (xSemaphoreTake(lcdMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+        menu.process(BACK);
+        renderer.setStartTime(millis());
+        xSemaphoreGive(lcdMutex);
+      }
+    }
+    
+    vTaskDelayUntil(&lastWakeTime, checkInterval);
+  }
+}
+
+
 // setup
 void setup() {
     Serial.begin(115200);
@@ -619,22 +671,17 @@ void setup() {
     Serial2.println("PING");
     pinMode(LED_BUILTIN, OUTPUT);
 
-    // Create task
+    lcdMutex = xSemaphoreCreateMutex();
+
+    // Create tasks
     calibrating = true;  
     run = false;
 
-    xTaskCreate(
-      monitorDisplayTask,   // Function name
-      "MonitorTask",        // Human-readable name
-      256,                  // Stack size (words/bytes depending on arch)
-      NULL,                 // Task parameters
-      tskIDLE_PRIORITY +1,  // Priority
-      NULL                  // Task handle
-    );
+    xTaskCreate(monitorDisplayTask, "monitorTask", 256, NULL, tskIDLE_PRIORITY + 1, NULL);
+    xTaskCreate(buttonCheckTask, "buttons", 256, NULL, tskIDLE_PRIORITY + 2, NULL);
+    xTaskCreate(controlTask, "control", 512, NULL, tskIDLE_PRIORITY + 1, &controlTaskHandle);
+    vTaskSuspend(controlTaskHandle);
 
-    xTaskCreate(controlTask, "control", 256, NULL, tskIDLE_PRIORITY + 2, &controlTaskHandle);
-    vTaskSuspend(controlTaskHandle); // don't run at all until automate starts
-    
     Serial.print(F("Task state: "));
     Serial.println(eTaskGetState(controlTaskHandle));
     
@@ -701,26 +748,48 @@ void setup() {
     menu.setScreen(mainScreen);
 }  
 
-bool wasRunning = false;
+//     static unsigned long lastPrint = 0;
+//   if (millis() - lastPrint > 1000) {
+//     Serial.print(F("Loop stack free: "));
+//     Serial.println(freeRam());  // you likely have this function
+//     lastPrint = millis();
+//   }
 
-void openIdle() {
-  menu.hide();
-  if(run) {
-    wasRunning = true;
-  } else {
-    wasRunning = false;
-    resumeControlTask();
-  }
-  isIdle = true;
-}
-
-// loop
+// // loop
 void loop() {
-    // Serial.print("run:");
-    // Serial.println(run);
-    // nativeDelay(100)
-//    renderer.updateTimer();
-    if(critical) {
+  // unsigned long start = millis();
+  uint8_t rotation = encoder.rotate();
+  if (rotation == 1) {
+    menu.process(DOWN);
+    renderer.setStartTime(millis());
+  } else if (rotation == 2) {
+    menu.process(UP);
+    renderer.setStartTime(millis());
+  }
+
+  if (xSemaphoreTake(lcdMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    menu.poll();
+    xSemaphoreGive(lcdMutex);
+  }
+
+  // Idle timeout check
+  unsigned long inactiveTime = millis() - renderer.getStartTime();
+  if (inactiveTime >= DISPLAY_TIMEOUT) {
+    if(!isIdle) {
+      openIdle();
+    }
+  } else {
+    // BUG: this messes with the "idle" button in the menu since it's always keeping the menu showing
+    if(!wasRunning) {
+      suspendControlTask();
+    }
+    menu.show();
+    isIdle = false;
+  }
+
+
+  // Critical voltage handler
+  if(critical) {
       isIdle = false;
       Speed[0] = spoolSpeed;
       Speed[1] = extSpeed;
@@ -745,33 +814,11 @@ void loop() {
       menu.setScreen(mainScreen);
       menu.show();
     }
-    // we won't use updateTimer, let's use our own task implementation
-    // so we can have a custom idle screen (replacing the blank screen)  
-    // check for lack of user activity 
-    if (millis() - renderer.getStartTime() >= DISPLAY_TIMEOUT) {
-      if(!isIdle) {
-        openIdle();
-      }
-    } else {
-      if(!wasRunning) {
-        suspendControlTask();
-      }
-      menu.show();
-      isIdle = false;
-    }
-    
-    rotaryInput.observe();
 
-    uint8_t rotation = encoder.rotate();
-    uint8_t pressType = encoder.pushType(DOUBLE_PRESS_THRESHOLD);
+    // unsigned long elapsed = millis() - start;
+    // if (elapsed > 1) Serial.println(elapsed);  // log if > 1ms
+}
 
-    // If user turned the encoder or clicked the button, register activity!
-    if (rotation != 0 || pressType != 0) {
-      renderer.setStartTime(millis());
-    }
-    
-    menu.poll();
-}  
 
 // startup animation
 void startupAnim() {
@@ -969,6 +1016,54 @@ void calibrateServos() {
     menu.show();  
 }  
 
+// void calibrateServosV2() {  
+//     calibrating = true;  
+//     resumeControlTask();
+//     menu.setScreen(automatingScreen);
+//     menu.hide();  
+//     unlockServos();
+//     lcd.setCursor(0,0);
+//     pc(0,"spooler knob>max");
+//     pc(1,"attach>button");
+//     waitButtonPress();    
+//     pc(1,"--");
+//     spoolMost = st.ReadPos(SPOOL_ID);
+//     Serial.print("spoolMost:");
+//     Serial.println(spoolMost);
+//     nativeDelay(1000);
+//     pc(0,"spooler>min>");
+//     pc(1,"press button");
+//     waitButtonPress();
+//     pc(1,"--");
+//     spoolLeast = st.ReadPos(SPOOL_ID);
+//     Serial.print("spoolLeast:");
+//     Serial.println(spoolLeast);
+//     nativeDelay(1000);
+//     pc(0,"extruder>max>");
+//     pc(1,"press button");
+//     waitButtonPress();
+//     pc(1,"--");
+//     extMost = st.ReadPos(EXT_ID);
+//     Serial.print("extMost:");
+//     Serial.println(extMost);
+//     nativeDelay(200);
+//     pc(0,"extruder>min>");
+//     pc(1,"press button");
+//     waitButtonPress();
+//     pc(1,"--");
+//     extLeast = st.ReadPos(EXT_ID);
+//     Serial.print("extLeast:");
+//     Serial.println(extLeast);
+//     nativeDelay(1000);
+//     pc(0,"DONE");
+//     nativeDelay(1000);
+//     menu.setScreen(mainScreen);
+//     suspendControlTask();
+//     st.EnableTorque(SPOOL_ID, 1);
+//     st.EnableTorque(EXT_ID, 1);
+//     menu.show();  
+// }  
+
 void extrude() {
     menu.hide();
     pc(0,"EXTRUDING IN");
@@ -984,8 +1079,8 @@ void extrude() {
     nativeDelay(1000);
     pc(1,"");
     
-    st.WritePosEx(EXT_ID, calcPos(EXT_ID, extLoad), extSpeed, 25); 
-    st.WritePosEx(SPOOL_ID, calcPos(SPOOL_ID, spoolLoad), spoolSpeed, 25); 
+    st.WritePosEx(EXT_ID, calcPos(EXT_ID, (u16)extLoad), extSpeed, 25);
+    st.WritePosEx(SPOOL_ID, calcPos(SPOOL_ID, (u16)spoolLoad), spoolSpeed, 25);
     menu.show();
 }  
 
@@ -1014,7 +1109,7 @@ void voltTest() {
   menu.hide();
   clearScreen();
   lcd.setCursor(0,0);
-  lcd.print(0,"volts:");
+  pc(0,"volts:");
   calibrating = true;  
   resumeControlTask();
   char charBuf[12];
@@ -1045,19 +1140,33 @@ void diamTest() {
   menu.show();
 }
 
+char res[10];
+char res22[10];
+
+void view() {
+  lcd.setCursor(0, 1);
+  dtostrf(mm, 1, 3, res);
+  lcd.print(res);
+  lcd.setCursor(10, 1);
+  dtostrf(volts, 3, 2, res22);
+  lcd.print(res22);
+  nativeDelay(100);
+}
+
 // step spooler
 void stepSpooler() {
   menu.hide();
   clearScreen();
   extrude();
+  st.EnableTorque(EXT_ID, 0);
   clearScreen();
   calibrating = true;  
   resumeControlTask();
   lcd.setCursor(0,0);
   lcd.print("press to sample");
+  
   while(digitalRead(8) != 0) {
-    pc(1,dBuf);
-    nativeDelay(100);
+    view();
   }  
   while(digitalRead(8) == 0) {}
   nativeDelay(20);
@@ -1065,10 +1174,9 @@ void stepSpooler() {
   clearScreen();
   lcd.setCursor(0,0);
   lcd.print("moving +20%");
-  st.WritePosEx(SPOOL_ID, calcPos(SPOOL_ID, spoolLoad + 20.0), spoolSpeed, 25); 
+  st.WritePosEx(SPOOL_ID, calcPos(SPOOL_ID, (u16)(spoolLoad + 20.0)), spoolSpeed, 25);
   while(digitalRead(8) != 0) {
-    pc(1,dBuf);
-    nativeDelay(100);
+    view();
   }  
   while(digitalRead(8) == 0) {}
   nativeDelay(20);
@@ -1088,10 +1196,11 @@ void stepSpooler() {
   waitButtonDepress();  
   clearScreen();
   double calc = (endmm - startmm)/20.0;
-  char res[10];
   dtostrf(calc, 6, 3, res);
-  pc(0,"estimated pg:");
-  pc(1,res);
+  pc(0,res);
+  char res6[10];
+  dtostrf(extruderKnobValue, 3, 2, res6);
+  pc(1,res6);
   waitButtonDepress();  
   unlockServos();
   menu.show();
