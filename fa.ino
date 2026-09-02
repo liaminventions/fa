@@ -94,7 +94,6 @@ double extRecVSpeed = 2500.0;
 
 // callback declarations
 void calibrateServos();
-// void calibrateServosV2();
 void loadStart();
 void stop();  
 void automateStart();
@@ -256,19 +255,19 @@ void parseLine(char* line) {
 // ** TODO: TUNE **
 
 // distance from filameasure to hotend tip (in mm)
-const double DEAD_DISTANCE = 250.0;
+const double DEAD_DISTANCE = 685.8;
 
 // tune this to before it droops / hits cooler:
-const float SPOOLER_MIN_SAFE = 4.0; // Lowest safe operating knob value
+float SPOOLER_MIN_SAFE = 7.0; // Lowest safe operating knob value
 // tune this to before it snaps:
-const float SPOOLER_MAX_SAFE = 70.0; // Highest safe operating knob value
+float SPOOLER_MAX_SAFE = 70.0; // Highest safe operating knob value
 
 // based on datasheet of spooler, mm/s
 // but may adjust later using max_safe instead of knob max
 // and use a tachometer to get a real-life measurement
 const float FILAMENT_SPEED_AT_MAX_KNOB = 198.97; 
 
-float ProcessGain = 0.02; // change in mm diameter per one unit change of the knob value
+double ProcessGain = 0.003; // change in mm diameter per one unit change of the knob value
 float Ti = 1.5;           // time constant in seconds
 
 // rtos control task
@@ -299,6 +298,8 @@ unsigned long lastUpdateTime = 0;
 unsigned long dynamicRefreshPeriod = 1000; 
 double integralSum = 0.0;
 
+float DEADBAND = 0.1;  // Don't move if within ±0.05mm of target
+
 int controlSystem() {
     Serial.println("running control sys !!");
 
@@ -324,6 +325,10 @@ int controlSystem() {
 
     // 5. Calculate error (Fat filament = speed up puller)
     float error = mm - targetDiameter; 
+
+    if (fabs(error) < DEADBAND) {
+        error = 0.0;
+    }
 
     // 6. Recalculate Lambda gains
     float lambda = calculatedDeadTime; 
@@ -392,12 +397,63 @@ void handleRPI() {
     }  
 }
 
+const byte numChars = 16;
+char receivedChars[numChars];
+byte ndx = 0;
+
+// Processes the current hardware buffer and updates variables instantly
+void processSerialInTick() {
+  char endMarker = '\n';
+  char rc;
+  
+  // Drain the hardware buffer completely during this specific tick
+  while (Serial.available() > 0) {
+    rc = Serial.read();
+
+    if (rc != endMarker) {
+      if (rc != '\r') { // Ignore carriage returns
+        receivedChars[ndx] = rc;
+        ndx++;
+        if (ndx >= numChars) {
+          ndx = numChars - 1; // Prevent buffer overflow
+        }
+      }
+    } else {
+      receivedChars[ndx] = '\0'; // Terminate the string
+      ndx = 0;                  // Reset index for the next message
+      
+      // Parse instantly using fast RAM-based conversion
+      char command = receivedChars[0];
+      float value = atof(&receivedChars[1]); 
+
+      if (command == 'p' || command == 'P') {
+        ProcessGain = value;
+      } 
+      else if (command == 'm') {
+        SPOOLER_MIN_SAFE = value;
+      }
+      else if (command == 'M') {
+        SPOOLER_MAX_SAFE = value;
+      }  
+      else if (command == 'd') {
+        DEADBAND = value;
+      }
+      else if (command == 'i') {
+        Ti = value;
+      }
+    }
+  }
+}
+
+      static unsigned long lastPrint = 0;
+
+
 void runControlCycle() {
     handleRPI();
 
-    if(critical) {
-      return;
-    }
+    // if(critical) {
+    //   return;
+    // }
 
     //Serial.print("r");
     //Serial.println(volts);
@@ -431,14 +487,23 @@ void runControlCycle() {
     //     }  
     // }  
 
+    if (millis() - lastPrint > 500) {
+      Serial.print("controlCounter:");
+      Serial.print(controlCounter);
+      Serial.print(" vs threshold:");
+      Serial.print(double(dynamicRefreshPeriod / TICK_PERIOD_MS));
+      Serial.print(" | run=");
+      Serial.print(run);
+      Serial.print(" | mm=");
+      Serial.println(mm);
+      lastPrint = millis();
+    }
+
     if (controlCounter >= (dynamicRefreshPeriod / TICK_PERIOD_MS)) {
         controlCounter = 0;        
         int cs = controlSystem();
-        Serial.print("controlOutputTicks:");
+        Serial.print("FIRING CONTROL! Output:");
         Serial.println(cs);
-        // Position[0] = controlSystem();
-        // Position[1] = extLoad;
-        // st.SyncWritePosEx(ID, 2, Position, Speed, ACC);
         st.WritePosEx(SPOOL_ID, cs, spoolSpeed, 50);
     }
 
@@ -507,6 +572,15 @@ void runControlCycle() {
         Serial.println(extruderKnobValue);
         Serial.print("dynamicRefreshPeriod:");
         Serial.println(dynamicRefreshPeriod);
+
+        processSerialInTick();
+
+        Serial.print("ProcessGain");
+        Serial.println(ProcessGain, 3);
+        Serial.print("Ti");
+        Serial.println(Ti, 3);
+        Serial.print("DEADBAND");
+        Serial.println(DEADBAND, 3);
     }
     
 }  
@@ -531,6 +605,7 @@ void pc(int row, char* text) {
 
 // idle screen
 
+bool idleMode = true;
 bool isIdle = false;
 
 // dedicated idle/monitoring task
@@ -555,6 +630,7 @@ void monitorDisplayTask(void *pvParameters) {
         if(warning) {
           lcd.print("!");
         }
+        lcd.setCursor(8,0);
         if(critical) {
           lcd.print("!");
         } else {
@@ -660,6 +736,7 @@ void buttonCheckTask(void *pvParameters) {
 
 // setup
 void setup() {
+    idleMode = true;
     Serial.begin(115200);
     Serial.println(F(">BOOT<"));
     Serial1.begin(1000000);
@@ -773,21 +850,24 @@ void loop() {
     xSemaphoreGive(lcdMutex);
   }
 
-  // Idle timeout check
-  unsigned long inactiveTime = millis() - renderer.getStartTime();
-  if (inactiveTime >= DISPLAY_TIMEOUT) {
-    if(!isIdle) {
-      openIdle();
-    }
-  } else {
-    // BUG: this messes with the "idle" button in the menu since it's always keeping the menu showing
-    if(!wasRunning) {
-      suspendControlTask();
-    }
-    menu.show();
-    isIdle = false;
-  }
+  if(idleMode) {
+    
+   // Idle timeout check
+   unsigned long inactiveTime = millis() - renderer.getStartTime();
+   if (inactiveTime >= DISPLAY_TIMEOUT) {
+     if(!isIdle) {
+       openIdle();
+     }
+   } else {
+     // BUG: this messes with the "idle" button in the menu since it's always keeping the menu showing
+     if(!wasRunning) {
+       suspendControlTask();
+     }
+     menu.show();
+     isIdle = false;
+   }
 
+  }
 
   // Critical voltage handler
   if(critical) {
@@ -1066,7 +1146,6 @@ void calibrateServos() {
 // }  
 
 void extrude() {
-    menu.hide();
     pc(0,"EXTRUDING IN");
     pc(1,"5");
     nativeDelay(1000);
@@ -1082,7 +1161,6 @@ void extrude() {
     
     st.WritePosEx(EXT_ID, calcPos(EXT_ID, (u16)extLoad), extSpeed, 25);
     st.WritePosEx(SPOOL_ID, calcPos(SPOOL_ID, (u16)spoolLoad), spoolSpeed, 25);
-    menu.show();
 }  
 
 void loadStart() {
@@ -1093,6 +1171,7 @@ void loadStart() {
 }  
 
 void automateStart() {
+    idleMode = false;
     calibrating = false;
     resumeControlTask();
     menu.setScreen(automatingScreen);
@@ -1142,47 +1221,78 @@ void diamTest() {
 }
 
 char res[10];
-char res22[10];
 
 void view() {
   lcd.setCursor(0, 1);
-  dtostrf(mm, 1, 3, res);
+  memset(res, 0, sizeof(res));
+  dtostrf(mm, 3, 3, res);
   lcd.print(res);
   lcd.setCursor(10, 1);
-  dtostrf(volts, 3, 2, res22);
-  lcd.print(res22);
+  memset(res, 0, sizeof(res));
+  dtostrf(volts, 3, 2, res);
+  lcd.print(res);
   nativeDelay(100);
 }
 
 // step spooler
 void stepSpooler() {
+  idleMode = false;
   menu.hide();
   clearScreen();
+  suspendControlTask();
+
   extrude();
   st.EnableTorque(EXT_ID, 0);
   clearScreen();
-  calibrating = true;  
-  resumeControlTask();
+
+  // calibrating = true;  
+  // resumeControlTask();  // Control task runs handleRPI() at 50Hz automatically
+  
   lcd.setCursor(0,0);
   lcd.print("press to sample");
+  st.WritePosEx(EXT_ID, calcPos(EXT_ID, (u16)extLoad), extSpeed, 25);
   
+  int viewCount = 0;
+
   while(digitalRead(8) != 0) {
-    view();
+    handleRPI();
+    if(viewCount >= 10) {
+      viewCount = 0;
+      view();
+    }  
+    viewCount++;
+    nativeDelay(20);  // Display every 200ms, control task still polling at 50Hz
   }  
-  while(digitalRead(8) == 0) {}
-  nativeDelay(20);
+  
   double startmm = mm;
+
+  while(digitalRead(8) == 0) {}
+
+  nativeDelay(200);
+  
   clearScreen();
   lcd.setCursor(0,0);
   lcd.print("moving +20%");
   st.WritePosEx(SPOOL_ID, calcPos(SPOOL_ID, (u16)(spoolLoad + 20.0)), spoolSpeed, 25);
+
+  viewCount = 0;
+
   while(digitalRead(8) != 0) {
-    view();
+    handleRPI();
+    if(viewCount >= 10) {
+      viewCount = 0;
+      view();
+    }  
+    viewCount++;
+    nativeDelay(20);
   }  
-  while(digitalRead(8) == 0) {}
-  nativeDelay(20);
+
   double endmm = mm;
-  suspendControlTask();
+
+  while(digitalRead(8) == 0) {}
+
+  nativeDelay(200);
+  
   clearScreen();  
   lcd.setCursor(0,0);
   lcd.print("RESULTS");
@@ -1201,8 +1311,9 @@ void stepSpooler() {
   pc(0,res);
   char res6[10];
   dtostrf(extruderKnobValue, 3, 2, res6);
-  pc(1,res6);
+  pc(1,res6);  
   waitButtonDepress();  
   unlockServos();
+  idleMode = true;
   menu.show();
 }
