@@ -258,7 +258,7 @@ void parseLine(char* line) {
 const double DEAD_DISTANCE = 685.8;
 
 // tune this to before it droops / hits cooler:
-float SPOOLER_MIN_SAFE = 7.0; // Lowest safe operating knob value
+float SPOOLER_MIN_SAFE = 5.2; // Lowest safe operating knob value
 // tune this to before it snaps:
 float SPOOLER_MAX_SAFE = 70.0; // Highest safe operating knob value
 
@@ -267,8 +267,9 @@ float SPOOLER_MAX_SAFE = 70.0; // Highest safe operating knob value
 // and use a tachometer to get a real-life measurement
 const float FILAMENT_SPEED_AT_MAX_KNOB = 198.97; 
 
-double ProcessGain = 0.003; // change in mm diameter per one unit change of the knob value
-float Ti = 1.5;           // time constant in seconds
+double ProcessGain = 0.009; // change in mm diameter per one unit change of the knob value
+float tau = 10.0;            // time constant in seconds
+float integralTime = 10.0;   // integral windup time in seconds
 
 // rtos control task
 volatile bool run = false;
@@ -294,9 +295,15 @@ const uint16_t TICK_CYCLES = 16;
 double spoolerKnobValue = 0.0;
 double extruderKnobValue = 0.0;
 
+// enable Integral term
+bool enI = false;
+
 unsigned long lastUpdateTime = 0;
 unsigned long dynamicRefreshPeriod = 1000; 
 double integralSum = 0.0;
+
+// enable Deadband
+bool enDB = false;
 
 float DEADBAND = 0.1;  // Don't move if within ±0.05mm of target
 
@@ -326,33 +333,57 @@ int controlSystem() {
     // 5. Calculate error (Fat filament = speed up puller)
     float error = mm - targetDiameter; 
 
-    if (fabs(error) < DEADBAND) {
-        error = 0.0;
-    }
+    // Use filtered diameter
+    //double filteredMm = getFilteredDiameter();
+    //float error = filteredMm - targetDiameter; 
+
+    // Deadband
+    if (enDB) {
+      if (fabs(error) < DEADBAND) {
+          error = 0.0;
+      }  
+    }  
 
     // 6. Recalculate Lambda gains
     float lambda = calculatedDeadTime; 
-    float Kc = Ti / (ProcessGain * (calculatedDeadTime + lambda));
-    float Ki = Kc * (sampleTimeSec / Ti);
+    float Kc = tau / (ProcessGain * (calculatedDeadTime + lambda));
 
-    // 7. Update Integral Term
-    float potentialIntegral = integralSum + (Ki * error);
+    float propTerm = (Kc * error);
 
-    // 8. Compute target knob output
-    float newKnobOutput = (Kc * error) + potentialIntegral;
+    Serial.print("Kc (proportional): "); Serial.println(Kc, 4);
+    Serial.print("P="); Serial.print(propTerm, 4);
 
-    // 9. Hard Clamp to your safe operational window (No snapping!)
-    if (newKnobOutput > SPOOLER_MAX_SAFE) {
-      newKnobOutput = SPOOLER_MAX_SAFE;
-    } else if (newKnobOutput < SPOOLER_MIN_SAFE) {
-      newKnobOutput = SPOOLER_MIN_SAFE;
+    float newKnobOutput = 0.0;
+    if(enI) {
+      float Ki = Kc * (sampleTimeSec / integralTime);
+      float potentialIntegral = integralSum + (Ki * error);
+
+      newKnobOutput = propTerm + potentialIntegral;
+
+      if (newKnobOutput > SPOOLER_MAX_SAFE) {
+        newKnobOutput = SPOOLER_MAX_SAFE;
+      } else if (newKnobOutput < SPOOLER_MIN_SAFE) {
+        newKnobOutput = SPOOLER_MIN_SAFE;
+      } else {
+        integralSum = potentialIntegral; 
+      }  
+
+      Serial.print("Ki (integral): "); Serial.println(Ki, 4);
     } else {
-      integralSum = potentialIntegral; 
-    }  
+      newKnobOutput = propTerm;
 
-    Serial.print("newKnobOutput:");
-    Serial.println(newKnobOutput);
+      if (newKnobOutput > SPOOLER_MAX_SAFE) {
+        newKnobOutput = SPOOLER_MAX_SAFE;
+      } else if (newKnobOutput < SPOOLER_MIN_SAFE) {
+        newKnobOutput = SPOOLER_MIN_SAFE;
+      }
+    }    
 
+    Serial.print("Error: "); Serial.println(error, 4);
+    Serial.print("Lambda: "); Serial.println(lambda, 2);
+    Serial.print("Calculated Dead Time: "); Serial.println(calculatedDeadTime, 2);
+    Serial.print("Output:");Serial.println(newKnobOutput, 2);
+    
     return calcPos(SPOOL_ID, newKnobOutput);
 }
 
@@ -426,20 +457,38 @@ void processSerialInTick() {
       char command = receivedChars[0];
       float value = atof(&receivedChars[1]); 
 
+      // Gain
       if (command == 'p' || command == 'P') {
         ProcessGain = value;
       } 
+      // Min safe knob value
       else if (command == 'm') {
         SPOOLER_MIN_SAFE = value;
       }
+      // Max safe knob value
       else if (command == 'M') {
         SPOOLER_MAX_SAFE = value;
       }  
+      // Deadband tolerance
       else if (command == 'd') {
         DEADBAND = value;
       }
+      // Enable/Diable Deadband (D1 = enable, D0 = disable)
+      else if (command == 'D') {
+        enDB = (value != 0);
+      }
+      // Time constant (tau)
+      else if (command == 't') {
+        tau = value;
+      }
+      // Integral Windup time
       else if (command == 'i') {
-        Ti = value;
+        integralTime = value;
+      }
+      // Enable/Disable Integral term (I1 = enable, I0 = disable)
+      else if (command == 'I') {
+        enI = (value != 0);
+        integralSum = 0.0;  // Reset integrator when switching modes
       }
     }
   }
@@ -576,11 +625,21 @@ void runControlCycle() {
         processSerialInTick();
 
         Serial.print("ProcessGain");
-        Serial.println(ProcessGain, 3);
-        Serial.print("Ti");
-        Serial.println(Ti, 3);
+        Serial.println(ProcessGain, 4);
+        Serial.print("SPOOLER_MIN_SAFE");
+        Serial.println(SPOOLER_MIN_SAFE, 4);
+        Serial.print("SPOOLER_MAX_SAFE");
+        Serial.println(SPOOLER_MAX_SAFE, 4);
         Serial.print("DEADBAND");
-        Serial.println(DEADBAND, 3);
+        Serial.println(DEADBAND, 4);
+        Serial.print("enDB");
+        Serial.println(enDB);
+        Serial.print("tau");
+        Serial.println(tau, 4);
+        Serial.print("integralTime");
+        Serial.println(integralTime, 4);
+        Serial.print("enI");
+        Serial.println(enI, 4);
     }
     
 }  
