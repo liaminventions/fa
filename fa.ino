@@ -308,14 +308,14 @@ bool enDB = false;
 float DEADBAND = 0.1;  // Don't move if within ±0.05mm of target
 
 int controlSystem() {
-    Serial.println("running control sys !!");
+    //Serial.println("running control sys !!");
 
     // effective speed bounded safely
     float effectiveKnob = spoolerKnobValue;
     if (effectiveKnob < SPOOLER_MIN_SAFE) effectiveKnob = SPOOLER_MIN_SAFE;
     if (effectiveKnob > SPOOLER_MAX_SAFE) effectiveKnob = SPOOLER_MAX_SAFE;
 
-    Serial.print("effectiveKnob:");
+    Serial.print("effectiveKnob=");
     Serial.println(effectiveKnob);
 
     // calculate real-time speed and dead time
@@ -350,7 +350,7 @@ int controlSystem() {
 
     float propTerm = (Kc * error);
 
-    Serial.print("Kc (proportional): "); Serial.println(Kc, 4);
+    Serial.print("Kc="); Serial.println(Kc, 4);
     Serial.print("P="); Serial.print(propTerm, 4);
 
     float newKnobOutput = 0.0;
@@ -368,7 +368,7 @@ int controlSystem() {
         integralSum = potentialIntegral; 
       }  
 
-      Serial.print("Ki (integral): "); Serial.println(Ki, 4);
+      Serial.print("Ki="); Serial.println(Ki, 4);
     } else {
       newKnobOutput = propTerm;
 
@@ -379,10 +379,10 @@ int controlSystem() {
       }
     }    
 
-    Serial.print("Error: "); Serial.println(error, 4);
-    Serial.print("Lambda: "); Serial.println(lambda, 2);
-    Serial.print("Calculated Dead Time: "); Serial.println(calculatedDeadTime, 2);
-    Serial.print("Output:");Serial.println(newKnobOutput, 2);
+    Serial.print("Error="); Serial.println(error, 4);
+    Serial.print("Lambda="); Serial.println(lambda, 2);
+    Serial.print("Calculated Dead Time="); Serial.println(calculatedDeadTime, 2);
+    Serial.print("Output=");Serial.println(newKnobOutput, 2);
     
     return calcPos(SPOOL_ID, newKnobOutput);
 }
@@ -536,22 +536,23 @@ void runControlCycle() {
     //     }  
     // }  
 
-    if (millis() - lastPrint > 500) {
-      Serial.print("controlCounter:");
-      Serial.print(controlCounter);
-      Serial.print(" vs threshold:");
-      Serial.print(double(dynamicRefreshPeriod / TICK_PERIOD_MS));
-      Serial.print(" | run=");
-      Serial.print(run);
-      Serial.print(" | mm=");
-      Serial.println(mm);
-      lastPrint = millis();
-    }
+    // if (millis() - lastPrint > 500) {
+    //   Serial.print("controlCounter=");
+    //   Serial.print(controlCounter);
+    //   Serial.print("vs_thres=");
+    //   Serial.println(double(dynamicRefreshPeriod / TICK_PERIOD_MS));
+    //   Serial.print("run=");
+    //   Serial.print(run);
+    //   Serial.print(" | mm=");
+    //   Serial.println(mm);
+    //   lastPrint = millis();
+    // }
 
     if (controlCounter >= (dynamicRefreshPeriod / TICK_PERIOD_MS)) {
         controlCounter = 0;        
         int cs = controlSystem();
-        Serial.print("FIRING CONTROL! Output:");
+        Serial.print(";FIRING CONTROL! Output:");
+        Serial.print("controlOut=");
         Serial.println(cs);
         st.WritePosEx(SPOOL_ID, cs, spoolSpeed, 50);
     }
@@ -579,7 +580,7 @@ void runControlCycle() {
             // ExtCurrent = st.ReadCurrent(EXT_ID);
         }
 
-        Serial.print("SpoolPos:");
+        Serial.print("SpoolPos=");
         Serial.println(SpoolPos);
         // Serial.print("SpoolSpeed:");
         // Serial.println(SpoolSpeed);
@@ -594,7 +595,7 @@ void runControlCycle() {
         // Serial.print("SpoolCurrent:");
         // Serial.println(SpoolCurrent);
 
-        Serial.print("ExtPos:");
+        Serial.print("ExtPos=");
         Serial.println(ExtPos);
         // Serial.print("ExtSpeed:");
         // Serial.println(ExtSpeed);
@@ -609,36 +610,39 @@ void runControlCycle() {
         // Serial.print("ExtCurrent:");
         // Serial.println(ExtCurrent);
         
-        Serial.print("mm:");
+        Serial.print("mm=");
         Serial.println(mm);
+
+        Serial.print("targetDiameter=");
+        Serial.println(targetDiameter);
 
         spoolerKnobValue = posFromServo(SPOOL_ID, SpoolPos);
         extruderKnobValue = posFromServo(EXT_ID, ExtPos);
 
-        Serial.print("spoolerKnobValue:");
+        Serial.print("spoolerKnobValue=");
         Serial.println(spoolerKnobValue);
-        Serial.print("extruderKnobValue:");
+        Serial.print("extruderKnobValue=");
         Serial.println(extruderKnobValue);
-        Serial.print("dynamicRefreshPeriod:");
+        Serial.print("dynamicRefreshPeriod=");
         Serial.println(dynamicRefreshPeriod);
 
         processSerialInTick();
 
-        Serial.print("ProcessGain");
+        Serial.print("ProcessGain=");
         Serial.println(ProcessGain, 4);
-        Serial.print("SPOOLER_MIN_SAFE");
+        Serial.print("SPOOLER_MIN_SAFE=");
         Serial.println(SPOOLER_MIN_SAFE, 4);
-        Serial.print("SPOOLER_MAX_SAFE");
+        Serial.print("SPOOLER_MAX_SAFE=");
         Serial.println(SPOOLER_MAX_SAFE, 4);
-        Serial.print("DEADBAND");
+        Serial.print("DEADBAND=");
         Serial.println(DEADBAND, 4);
-        Serial.print("enDB");
+        Serial.print("enDB=");
         Serial.println(enDB);
-        Serial.print("tau");
+        Serial.print("tau=");
         Serial.println(tau, 4);
-        Serial.print("integralTime");
+        Serial.print("integralTime=");
         Serial.println(integralTime, 4);
-        Serial.print("enI");
+        Serial.print("enI=");
         Serial.println(enI, 4);
     }
     
@@ -797,14 +801,14 @@ void buttonCheckTask(void *pvParameters) {
 void setup() {
     idleMode = true;
     Serial.begin(115200);
-    Serial.println(F(">BOOT<"));
+    Serial.println(F(";BOOT"));
     Serial1.begin(1000000);
     Serial2.begin(115200);
     st.pSerial = &Serial1;
     while(!Serial1) {}
-    Serial.println("Serial 1 active");
+    Serial.println(";Serial 1 active");
     while(!Serial2) {}
-    Serial.println("Serial 2 active");
+    Serial.println(";Serial 2 active");
     Serial2.println("PING");
     pinMode(LED_BUILTIN, OUTPUT);
 
@@ -819,7 +823,7 @@ void setup() {
     xTaskCreate(controlTask, "control", 512, NULL, tskIDLE_PRIORITY + 1, &controlTaskHandle);
     vTaskSuspend(controlTaskHandle);
 
-    Serial.print(F("Task state: "));
+    Serial.print(F("TaskState="));
     Serial.println(eTaskGetState(controlTaskHandle));
     
     // startup ui
@@ -1025,6 +1029,7 @@ int calcPos(int id, double pos) {
 
     // clamp and invert
     pos = constrain(pos, 0.0, 100.0);
+    // BUG: SHOULD NOT BE INT 11/07/26
     int inverted_pos = 100.0 - pos;
 
     int most;
@@ -1120,7 +1125,7 @@ void calibrateServos() {
     waitButtonPress();    
     pc(1,"--");
     spoolMost = st.ReadPos(SPOOL_ID);
-    Serial.print("spoolMost:");
+    Serial.print("spoolMost=");
     Serial.println(spoolMost);
     nativeDelay(200);
     pc(0,"spooler>min>");
@@ -1128,7 +1133,7 @@ void calibrateServos() {
     waitButtonPress();
     pc(1,"--");
     spoolLeast = st.ReadPos(SPOOL_ID);
-    Serial.print("spoolLeast:");
+    Serial.print("spoolLeast=");
     Serial.println(spoolLeast);
     nativeDelay(1000);
     pc(0,"extruder>max>");
@@ -1136,7 +1141,7 @@ void calibrateServos() {
     waitButtonPress();
     pc(1,"--");
     extMost = st.ReadPos(EXT_ID);
-    Serial.print("extMost:");
+    Serial.print("extMost=");
     Serial.println(extMost);
     nativeDelay(200);
     pc(0,"extruder>min>");
@@ -1144,7 +1149,7 @@ void calibrateServos() {
     waitButtonPress();
     pc(1,"--");
     extLeast = st.ReadPos(EXT_ID);
-    Serial.print("extLeast:");
+    Serial.print("extLeast=");
     Serial.println(extLeast);
     nativeDelay(1000);
     pc(0,"DONE");
